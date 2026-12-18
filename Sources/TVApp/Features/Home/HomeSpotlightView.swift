@@ -25,22 +25,37 @@ public struct HomeSpotlightView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                spotlight
-                    .focusSection()
-                if env.history.count > (featured == nil ? 0 : 1) {
-                    recentSection.focusSection()
-                }
-                sourcesSection.focusSection()
-                bonjourSection.focusSection()
+        ZStack(alignment: .top) {
+            Color(white: 0.023).ignoresSafeArea()
+            GeometryReader { geo in
+                CinemaArtwork(image: env.settings.enableMetadataDisplay ? ReelMemory.image(featured) : nil)
+                    .frame(width: geo.size.width, height: geo.size.height * 0.81)
+                    .overlay(LinearGradient(colors: [.black.opacity(0.71), .black.opacity(0.35), .clear],
+                                            startPoint: .leading, endPoint: .trailing))
+                    .mask(LinearGradient(stops: [.init(color: .white, location: 0.54),
+                                                   .init(color: .clear, location: 0.99)],
+                                         startPoint: .top, endPoint: .bottom))
             }
-            .padding(.horizontal, TVTokens.Spacing.pageHorizontal)
-            .padding(.top, 22)
-            .padding(.bottom, 52)
+            .ignoresSafeArea()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 30) {
+                    spotlight.focusSection()
+                    if !recent.isEmpty { recentSection.focusSection() }
+                    sourcesSection.focusSection()
+                    if !bonjour.hosts.isEmpty || env.sources.isEmpty { bonjourSection.focusSection() }
+                }
+                .padding(.horizontal, 38)
+                .padding(.bottom, 70)
+            }
         }
         .onAppear { bonjour.start() }
         .onDisappear { bonjour.stop() }
+    }
+
+    private var recent: [PlaybackRecord] {
+        let heroID = featured?.id
+        let available = Set(env.sources.map(\.id))
+        return Array(env.history.lazy.filter { $0.id != heroID && available.contains($0.sourceID) }.prefix(10))
     }
 
     private var featured: PlaybackRecord? {
@@ -54,148 +69,93 @@ public struct HomeSpotlightView: View {
     private var spotlight: some View {
         let record = featured
         let source = env.sources.first
-        let title = record.map { TVTitleFormatter.cleanDisplayTitle($0.title) } ?? source?.name ?? "CineDeck 影院"
-        let action = record != nil ? "继续播放" : (source == nil ? "添加服务器" : "打开片库")
-        return Button {
-            if let record { onResumeRecord(record) }
-            else if let source { onOpenSource(source) }
-            else { onOpenSourcesManager() }
-        } label: {
-            VStack(alignment: .leading, spacing: 18) {
-                Label("C I N E D E C K", systemImage: "play.circle.fill")
-                    .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(Color(red: 0.62, green: 0.88, blue: 1))
-                Text(title)
-                    .font(.system(size: 62, weight: .bold, design: .rounded))
-                    .lineLimit(1).minimumScaleFactor(0.65)
-                    .frame(maxWidth: 970, alignment: .leading)
-                if let record {
-                    HStack(spacing: 20) {
-                        TVProgressBar(progress: record.progress, tint: .white,
-                                      secondaryTint: TVTokens.Color.accent, height: 7)
-                            .frame(width: 310)
-                        Text("\(formatClock(record.position))  ·  剩余 \(Int(max(1, record.remaining / 60))) 分钟")
-                            .monospacedDigit()
-                    }
-                    .font(TVTokens.Typography.secondary)
-                } else {
-                    Text(source == nil ? "连接局域网中的 SMB 或 WebDAV 共享，开始观影。" : "从已连接的共享目录选择影片。")
-                        .font(TVTokens.Typography.secondary)
-                        .foregroundStyle(TVTokens.Color.secondaryText)
+        let title = record.map { CinemaName.title($0.title) } ?? source?.name ?? "私人影院"
+        let action = record != nil ? "继续播放" : (source == nil ? "连接服务器" : "浏览片库")
+        return VStack(alignment: .leading, spacing: 20) {
+            Spacer(minLength: 8)
+            HStack(spacing: 14) {
+                Image(systemName: "play.fill").font(.system(size: 16, weight: .bold))
+                Text("CINEDECK").tracking(6).font(.system(size: 20, weight: .bold))
+            }
+            .foregroundStyle(TVTokens.Color.accent)
+            Text(title)
+                .font(.system(size: 84, weight: .bold))
+                .lineLimit(2).minimumScaleFactor(0.56)
+                .frame(maxWidth: 960, alignment: .leading)
+                .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
+            if let record {
+                HStack(spacing: 18) {
+                    TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 5)
+                        .frame(width: 216)
+                    Text("\(formatClock(record.position))   /   \(formatClock(record.duration))").monospacedDigit()
+                    Text("剩余 \(Int(max(1, record.remaining / 60))) 分钟")
                 }
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+            } else {
+                Text(source == nil ? "连接你的 NAS，在大屏幕上放映。" : "从共享目录中挑选今晚的电影。")
+                    .font(.system(size: 25)).foregroundStyle(.white.opacity(0.78))
+            }
+            Button {
+                if let record { onResumeRecord(record) }
+                else if let source { onOpenSource(source) }
+                else { onOpenSourcesManager() }
+            } label: {
                 Label(action, systemImage: record != nil ? "play.fill" : (source == nil ? "plus" : "folder.fill"))
-                    .font(.system(size: 24, weight: .semibold))
-                    .padding(.horizontal, 32).padding(.vertical, 15)
-                    .foregroundStyle(.black).background(.white, in: Capsule())
-                    .padding(.top, 8)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 62)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 390)
-            .background {
-                GeometryReader { bounds in
-                    Image("Horizon").resizable().scaledToFill()
-                        .frame(width: bounds.size.width, height: bounds.size.height)
-                        .clipped()
-                }
-            }
+            .buttonStyle(PremiereStyle())
+            .accessibilityLabel("\(action)，\(title)")
+            .accessibilityIdentifier("home.hero")
+            .padding(.top, 16)
+            Spacer(minLength: 16)
         }
-        .buttonStyle(TVCardButtonStyle(cornerRadius: 38, focusedScale: 1.008))
-        .accessibilityLabel("\(action)，\(title)")
-        .accessibilityIdentifier("home.hero")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 438)
+        .padding(.horizontal, 14)
     }
 
     private var sourcesSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 16) {
-                sectionHeader("我的片库", subtitle: "SMB  ·  WebDAV", icon: "externaldrive.connected.to.line.below.fill", tint: TVTokens.Color.accent)
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                Text("我的片库").font(TVTokens.Typography.sectionTitle)
                 Spacer()
                 metadataToggleButton
             }
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: TVTokens.Spacing.gridSpacing), count: 3), spacing: TVTokens.Spacing.gridSpacing) {
-                ForEach(env.sources) { source in
-                    let tint = source.kind == .smb ? TVTokens.Color.accent : TVTokens.Color.violet
-                    Button {
-                        onOpenSource(source)
-                    } label: {
-                        HStack(spacing: 16) {
-                            Image(systemName: source.kind == .smb ? "externaldrive.fill.badge.wifi" : "globe")
-                                .font(.system(size: 30, weight: .semibold))
-                                .frame(width: 66, height: 66)
-                                .background(
-                                    LinearGradient(colors: [tint.opacity(0.42), tint.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                                    in: RoundedRectangle(cornerRadius: TVTokens.Radius.iconBlock, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: TVTokens.Radius.iconBlock, style: .continuous)
-                                        .strokeBorder(tint.opacity(0.55), lineWidth: 1)
-                                )
-                                .foregroundStyle(.white)
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 8) {
-                                    Text(source.name)
-                                        .font(TVTokens.Typography.gridPrimary)
-                                        .lineLimit(1)
-                                }
-                                HStack(spacing: 8) {
-                                    Text(source.kind.displayName)
-                                        .font(.system(size: 13, weight: .bold))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 2)
-                                        .background(tint.opacity(0.22), in: Capsule())
-                                        .foregroundStyle(tint)
-                                    Text("\(source.host):\(String(source.port))")
-                                        .font(TVTokens.Typography.secondary)
-                                        .foregroundStyle(TVTokens.Color.secondaryText)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 17, weight: .bold))
-                                .foregroundStyle(TVTokens.Color.tertiaryText)
+            .padding(.horizontal, 14)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 24) {
+                ForEach(Array(env.sources.enumerated()), id: \.element.id) { index, source in
+                    Button { onOpenSource(source) } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Image(systemName: source.kind == .smb ? "externaldrive.connected.to.line.below.fill" : "globe")
+                                .font(.system(size: 30, weight: .medium))
+                            Spacer()
+                            Text(source.name).font(.system(size: 27, weight: .semibold)).lineLimit(1)
+                            Text("\(source.kind.displayName)   ·   \(source.host)")
+                                .font(.system(size: 18)).lineLimit(1).foregroundStyle(.white.opacity(0.78))
                         }
-                        .padding(TVTokens.Spacing.cardInner)
-                    }
-                    .buttonStyle(TVCardButtonStyle(accentTint: tint))
-                }
-
-                Button {
-                    onOpenSourcesManager()
-                } label: {
-                    HStack(spacing: 16) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 32, weight: .semibold))
-                            .frame(width: 66, height: 66)
-                            .background(TVTokens.Color.emerald.opacity(0.22), in: RoundedRectangle(cornerRadius: TVTokens.Radius.iconBlock, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: TVTokens.Radius.iconBlock, style: .continuous)
-                                    .strokeBorder(TVTokens.Color.emerald.opacity(0.45), lineWidth: 1)
-                            )
-                            .foregroundStyle(TVTokens.Color.emerald)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("添加服务器")
-                                .font(TVTokens.Typography.gridPrimary)
-                            Text("配置 SMB / WebDAV 共享")
-                                .font(TVTokens.Typography.secondary)
-                                .foregroundStyle(TVTokens.Color.secondaryText)
+                        .padding(24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 188)
+                        .background {
+                            CinemaArtwork(tile: (index + 2) % 4)
+                                .overlay(LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.81)],
+                                                        startPoint: .top, endPoint: .bottom))
                         }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(TVTokens.Color.tertiaryText)
                     }
-                    .padding(TVTokens.Spacing.cardInner)
+                    .buttonStyle(TVCardButtonStyle(cornerRadius: 17))
                 }
-                .buttonStyle(TVCardButtonStyle(accentTint: TVTokens.Color.emerald))
+                Button { onOpenSourcesManager() } label: {
+                    VStack(spacing: 16) {
+                        Image(systemName: "plus").font(.system(size: 33, weight: .light))
+                        Text("添加服务器").font(.system(size: 22, weight: .medium))
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 188)
+                }
+                .buttonStyle(TVCardButtonStyle(cornerRadius: 17))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
         }
     }
-
 
     private var metadataToggleButton: some View {
         let enabled = env.settings.enableMetadataDisplay
@@ -276,77 +236,20 @@ public struct HomeSpotlightView: View {
     }
 
     private var recentSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader("最近观看", subtitle: "选择影片继续播放", icon: "clock.arrow.circlepath", tint: TVTokens.Color.amber)
-
-            if !env.history.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: TVTokens.Spacing.gridSpacing) {
-                        ForEach(env.history.filter { $0.id != featured?.id }.prefix(10)) { record in
-                            let entry = VFSEntry(path: record.path, name: record.title, isDirectory: false, size: 0, modifiedAt: nil)
-                            let theme = TVMediaTheme.palette(forTitle: record.title)
-                            Button {
-                                onResumeRecord(record)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ZStack(alignment: .topLeading) {
-                                        LinearGradient(
-                                            colors: [theme.primary.opacity(0.34), theme.secondary.opacity(0.22), Color.black.opacity(0.18)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                        VStack(alignment: .leading, spacing: 10) {
-                                            HStack {
-                                                VideoBadgeRow(entry.badges, maxCount: 3)
-                                                Spacer()
-                                                Image(systemName: "play.circle.fill")
-                                                    .font(.system(size: 32))
-                                                    .foregroundStyle(.white.opacity(0.92))
-                                                    .shadow(color: theme.primary.opacity(0.6), radius: 8)
-                                            }
-                                            Spacer()
-                                            HStack {
-                                                Text("已播 \(Int(record.progress * 100))%")
-                                                    .font(.system(size: 15, weight: .bold))
-                                                    .padding(.horizontal, 10)
-                                                    .padding(.vertical, 4)
-                                                    .background(Color.black.opacity(0.35), in: Capsule())
-                                                Spacer()
-                                                Text("剩 \(Int(max(1, record.remaining / 60))) 分钟")
-                                                    .font(.system(size: 15, weight: .medium))
-                                                    .foregroundStyle(.white.opacity(0.85))
-                                            }
-                                        }
-                                        .padding(16)
-                                    }
-                                    .frame(height: 112)
-
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        Text(TVTitleFormatter.cleanDisplayTitle(record.title))
-                                            .font(TVTokens.Typography.gridPrimary)
-                                            .lineLimit(2)
-                                        Spacer(minLength: 2)
-                                        TVProgressBar(
-                                            progress: record.progress,
-                                            tint: theme.primary,
-                                            secondaryTint: theme.secondary,
-                                            height: 6
-                                        )
-                                        Text("\(formatClock(record.position)) / \(formatClock(record.duration))")
-                                            .font(TVTokens.Typography.tertiary)
-                                            .foregroundStyle(TVTokens.Color.secondaryText)
-                                    }
-                                    .padding(18)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                }
-                                .frame(width: 432, height: 242, alignment: .leading)
-                            }
-                            .buttonStyle(TVCardButtonStyle(accentTint: theme.primary))
+        VStack(alignment: .leading, spacing: 0) {
+            Text("接着看").font(TVTokens.Typography.sectionTitle).padding(.leading, 14)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 22) {
+                    ForEach(recent) { record in
+                        Button { onResumeRecord(record) } label: {
+                            ScreeningTile(record: record, image: env.settings.enableMetadataDisplay ? ReelMemory.image(record) : nil)
+                                .frame(width: 392)
                         }
+                        .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: .clear))
+                        .onPlayPauseCommand { onResumeRecord(record) }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 20)
                 }
+                .padding(.horizontal, 14).padding(.vertical, 16)
             }
         }
     }

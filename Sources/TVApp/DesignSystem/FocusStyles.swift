@@ -41,90 +41,15 @@ public struct TVCardButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            cardSurface(shape: shape)
-                .overlay(
-                    shape
-                        .strokeBorder(
-                            isFocused
-                                ? LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.98),
-                                        accentTint.opacity(0.95),
-                                        Color.white.opacity(0.88)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                                : LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.22),
-                                        Color.white.opacity(0.06),
-                                        accentTint.opacity(0.14)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                            lineWidth: isFocused ? 4 : 0.7
-                        )
-                )
+            configuration.label
+                .background(fillColor, in: shape)
                 .clipShape(shape)
-                .shadow(
-                    color: isFocused ? accentTint.opacity(0.22) : Color.black.opacity(0.24),
-                    radius: isFocused ? 6 : 4,
-                    x: 0,
-                    y: isFocused ? 3 : 2
-                )
-                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.988 : (isFocused ? focusedScale : 1)))
+                .overlay(shape.strokeBorder(.white.opacity(isFocused ? 0.97 : 0.08), lineWidth: isFocused ? 4 : 1))
+                .shadow(color: .black.opacity(isFocused ? 0.42 : 0.16), radius: isFocused ? 14 : 4, y: 6)
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.987 : (isFocused ? focusedScale : 1)))
                 .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
-                .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
-                .onChange(of: isFocused) { _, nowFocused in
-                    if nowFocused { UISoundPlayer.focusMove() }
-                }
-                .onChange(of: configuration.isPressed) { _, pressed in
-                    if pressed { UISoundPlayer.select() }
-                }
-        }
-
-        @ViewBuilder
-        private func cardSurface(shape: RoundedRectangle) -> some View {
-            if #available(tvOS 26.0, *) {
-                configuration.label
-                    .contentShape(shape)
-                    .background(
-                        shape
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        isFocused ? Color.white.opacity(0.16) : fillColor,
-                                        accentTint.opacity(isFocused ? 0.22 : 0.04)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    )
-                    .glassEffect(
-                        .regular.tint(accentTint.opacity(isFocused ? 0.24 : 0.04)),
-                        in: .rect(cornerRadius: cornerRadius)
-                    )
-                    .overlay(
-                        LinearGradient(
-                            colors: [Color.white.opacity(isFocused ? 0.20 : 0.05), .clear],
-                            startPoint: .topLeading,
-                            endPoint: .center
-                        )
-                        .allowsHitTesting(false)
-                    )
-            } else {
-                configuration.label
-                    .contentShape(shape)
-                    .background(
-                        ZStack {
-                            shape.fill(.ultraThinMaterial)
-                            shape.fill(isFocused ? accentTint.opacity(0.22) : fillColor)
-                        }
-                    )
-            }
+                .onChange(of: isFocused) { _, active in if active { UISoundPlayer.focusMove() } }
+                .onChange(of: configuration.isPressed) { _, down in if down { UISoundPlayer.select() } }
         }
     }
 }
@@ -148,87 +73,14 @@ public struct TVListRowButtonStyle: ButtonStyle {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: TVTokens.Radius.card, style: .continuous)
-            rowSurface(shape: shape)
-                .overlay(alignment: .leading) {
-                    if isFocused {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [.white, accentTint],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 5)
-                            .padding(.vertical, 12)
-                            .padding(.leading, 7)
-                    }
-                }
-                .overlay(
-                    shape
-                        .strokeBorder(
-                            isFocused
-                                ? LinearGradient(
-                                    colors: [Color.white.opacity(0.96), accentTint.opacity(0.95)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                                : LinearGradient(
-                                    colors: [Color.white.opacity(0.16), Color.white.opacity(0.05)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                            lineWidth: isFocused ? 3.0 : 1.0
-                        )
-                )
-                .clipShape(shape)
-                .shadow(color: isFocused ? accentTint.opacity(0.18) : Color.black.opacity(0.16), radius: isFocused ? 5 : 2, y: isFocused ? 2 : 1)
-                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.994 : 1.0))
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            configuration.label
+                .background(.white.opacity(isFocused ? 0.17 : 0.022), in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(isFocused ? 0.88 : 0), lineWidth: 2))
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.988 : 1))
                 .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
-                .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
-                .onChange(of: isFocused) { _, nowFocused in
-                    if nowFocused { UISoundPlayer.focusMove() }
-                }
-                .onChange(of: configuration.isPressed) { _, pressed in
-                    if pressed { UISoundPlayer.select() }
-                }
-        }
-
-        @ViewBuilder
-        private func rowSurface(shape: RoundedRectangle) -> some View {
-            if #available(tvOS 26.0, *) {
-                configuration.label
-                    .contentShape(shape)
-                    .background(
-                        shape.fill(
-                            isFocused
-                                ? LinearGradient(
-                                    colors: [Color.white.opacity(0.16), accentTint.opacity(0.24)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                                : LinearGradient(
-                                    colors: [Color.white.opacity(0.05), Color.white.opacity(0.025)],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                        )
-                    )
-                    .glassEffect(
-                        .regular.tint(accentTint.opacity(isFocused ? 0.22 : 0.03)),
-                        in: .rect(cornerRadius: TVTokens.Radius.card)
-                    )
-            } else {
-                configuration.label
-                    .contentShape(shape)
-                    .background(
-                        ZStack {
-                            shape.fill(.ultraThinMaterial)
-                            shape.fill(isFocused ? accentTint.opacity(0.22) : Color.white.opacity(0.045))
-                        }
-                    )
-            }
+                .onChange(of: isFocused) { _, active in if active { UISoundPlayer.focusMove() } }
+                .onChange(of: configuration.isPressed) { _, down in if down { UISoundPlayer.select() } }
         }
     }
 }
@@ -270,28 +122,9 @@ public struct TVPlayerOptionButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
                 .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.88)))
-                .background(
-                    shape.fill(
-                        isFocused
-                            ? Color.white
-                            : (isSelected ? accentTint.opacity(0.46) : Color.white.opacity(0.14))
-                    )
-                )
-                .overlay(
-                    shape.strokeBorder(
-                        isFocused
-                            ? accentTint
-                            : (isSelected ? accentTint.opacity(0.92) : Color.white.opacity(0.24)),
-                        lineWidth: isFocused ? 3.5 : (isSelected ? 1.8 : 1.0)
-                    )
-                )
+                .background(shape.fill(isFocused ? Color.white : (isSelected ? accentTint.opacity(0.21) : Color.white.opacity(0.065))))
+                .overlay(shape.strokeBorder(isSelected && !isFocused ? accentTint.opacity(0.66) : .clear, lineWidth: 1.5))
                 .clipShape(shape)
-                .shadow(
-                    color: isFocused ? Color.white.opacity(0.26) : Color.clear,
-                    radius: isFocused ? 7 : 0,
-                    x: 0,
-                    y: isFocused ? 2 : 0
-                )
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : (isFocused ? 1.035 : 1)))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
                 .onChange(of: isFocused) { _, nowFocused in

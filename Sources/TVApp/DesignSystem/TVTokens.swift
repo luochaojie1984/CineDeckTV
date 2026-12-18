@@ -42,24 +42,19 @@ public enum TVTokens {
     }
 
     public enum Color {
-        public static let backgroundTop = SwiftUI.Color(red: 0.022, green: 0.036, blue: 0.086)
-        public static let backgroundMid = SwiftUI.Color(red: 0.025, green: 0.047, blue: 0.090)
-        public static let backgroundBottom = SwiftUI.Color(red: 0.014, green: 0.022, blue: 0.045)
-
-        public static let accent = SwiftUI.Color(red: 0.24, green: 0.76, blue: 0.99)
-        public static let amber = SwiftUI.Color(red: 0.98, green: 0.71, blue: 0.26)
-        public static let violet = SwiftUI.Color(red: 0.65, green: 0.49, blue: 0.99)
-        public static let emerald = SwiftUI.Color(red: 0.20, green: 0.85, blue: 0.72)
-        public static let coral = SwiftUI.Color(red: 0.98, green: 0.45, blue: 0.56)
-        public static let indigo = SwiftUI.Color(red: 0.42, green: 0.49, blue: 0.99)
-
-        public static let folderTint = SwiftUI.Color(red: 0.20, green: 0.72, blue: 0.96)
-        public static let videoTint = SwiftUI.Color(red: 0.48, green: 0.52, blue: 0.99)
-        public static let subtitleTint = SwiftUI.Color(red: 0.22, green: 0.85, blue: 0.74)
-        public static let backTint = SwiftUI.Color.white.opacity(0.28)
-        public static let cardSurface = SwiftUI.Color.white.opacity(0.075)
-        public static let secondaryText = SwiftUI.Color.white.opacity(0.78)
-        public static let tertiaryText = SwiftUI.Color.white.opacity(0.70)
+        public static let backgroundTop = SwiftUI.Color(red: 0.066, green: 0.079, blue: 0.096)
+        public static let backgroundMid = SwiftUI.Color(red: 0.035, green: 0.040, blue: 0.054)
+        public static let backgroundBottom = SwiftUI.Color(red: 0.010, green: 0.012, blue: 0.020)
+        public static let accent = SwiftUI.Color(red: 0.95, green: 0.78, blue: 0.54)
+        public static let violet = SwiftUI.Color(red: 0.76, green: 0.81, blue: 0.94)
+        public static let amber = accent
+        public static let coral = SwiftUI.Color(red: 1, green: 0.55, blue: 0.46)
+        public static let emerald = SwiftUI.Color(red: 0.54, green: 0.84, blue: 0.74)
+        public static let indigo = SwiftUI.Color(red: 0.59, green: 0.70, blue: 0.84)
+        public static let folderTint = SwiftUI.Color(red: 0.83, green: 0.87, blue: 0.92)
+        public static let cardSurface = SwiftUI.Color.white.opacity(0.055)
+        public static let secondaryText = SwiftUI.Color.white.opacity(0.73)
+        public static let tertiaryText = SwiftUI.Color.white.opacity(0.59)
     }
 
     public enum Motion {
@@ -94,63 +89,15 @@ public struct CinemaAmbientBackdrop: View {
     }
 
     public var body: some View {
-        ZStack {
-            TVTokens.backgroundGradient
-
-            RadialGradient(
-                colors: [primaryOrb.opacity(0.28), primaryOrb.opacity(0.07), .clear],
-                center: UnitPoint(x: 0.16, y: 0.14),
-                startRadius: 20,
-                endRadius: 680
-            )
-
-            RadialGradient(
-                colors: [secondaryOrb.opacity(0.24), secondaryOrb.opacity(0.06), .clear],
-                center: UnitPoint(x: 0.86, y: 0.24),
-                startRadius: 20,
-                endRadius: 720
-            )
-
-            RadialGradient(
-                colors: [tertiaryOrb.opacity(0.20), .clear],
-                center: UnitPoint(x: 0.52, y: 0.92),
-                startRadius: 30,
-                endRadius: 640
-            )
-        }
-        .animation(TVTokens.Motion.ambient, value: palette)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-
-    private var primaryOrb: Color {
-        switch palette {
-        case .home: return TVTokens.Color.indigo
-        case .browser: return TVTokens.Color.folderTint
-        case .history: return TVTokens.Color.violet
-        case .sources: return TVTokens.Color.emerald
-        case .settings: return TVTokens.Color.indigo
-        }
-    }
-
-    private var secondaryOrb: Color {
-        switch palette {
-        case .home: return TVTokens.Color.accent
-        case .browser: return TVTokens.Color.indigo
-        case .history: return TVTokens.Color.amber
-        case .sources: return TVTokens.Color.accent
-        case .settings: return TVTokens.Color.accent
-        }
-    }
-
-    private var tertiaryOrb: Color {
-        switch palette {
-        case .home: return TVTokens.Color.folderTint
-        case .browser: return TVTokens.Color.emerald
-        case .history: return TVTokens.Color.accent
-        case .sources: return TVTokens.Color.violet
-        case .settings: return TVTokens.Color.emerald
-        }
+        TVTokens.backgroundGradient
+            .overlay(alignment: .topTrailing) {
+                if palette == .settings || palette == .sources {
+                    Image("Orbit").resizable().scaledToFit().opacity(0.16)
+                        .mask(LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 

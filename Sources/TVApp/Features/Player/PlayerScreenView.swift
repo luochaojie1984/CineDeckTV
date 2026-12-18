@@ -138,14 +138,14 @@ public struct PlayerScreenView: View {
                     .ignoresSafeArea()
             }
 
-            if previewOpenHUD {
+            if previewOpenHUD && showHUD {
                 SubtitleOverlayView(
                     cues: [SubtitleCue(start: 0, end: 99999, text: "不要温顺地走进那个良夜 · 橋本環奈 桜沢優 満島黒木")],
                     currentTime: 100,
                     style: subtitleStyle,
                     virtualBottomFloor: subtitleVirtualBottomFloor
                 )
-            } else if shouldShowSubtitleOverlayLayer {
+            } else if !previewOpenHUD && shouldShowSubtitleOverlayLayer {
                 SubtitleOverlayView(
                     cues: overlayCues,
                     currentTime: coordinator.currentTime,
@@ -163,10 +163,10 @@ public struct PlayerScreenView: View {
                     else if scrub.isScrubbing { commitActiveScrub() }
                     else { openHUDFromSelect() }
                 } label: {
-                    Color.clear.contentShape(Rectangle())
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // A focus anchor, never a screen-sized tvOS button or background.
+                    Color.clear.frame(width: 32, height: 32).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(VideoInputStyle())
                 .focusEffectDisabled()
                 .accessibilityLabel("播放画面，按确定显示控制栏")
                 .accessibilityIdentifier("player.surface")
@@ -222,7 +222,7 @@ public struct PlayerScreenView: View {
                 .allowsHitTesting(false)
             }
 
-            if showTechStats || previewOpenHUD {
+            if showTechStats && (!previewOpenHUD || showHUD) {
                 VStack {
                     HStack {
                         TechStatsHUDPill(stats: previewOpenHUD ? Self.previewTechStats : coordinator.techStats)
@@ -266,6 +266,13 @@ public struct PlayerScreenView: View {
 
             // 播放控制栏 + 贴底设置面板：贴紧 1080p 真实底边且实时测量占用高度作为字幕虚拟底边
             if showHUD && !hasBlockingOverlay {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0.52),
+                    .init(color: .black.opacity(0.70), location: 0.82),
+                    .init(color: .black.opacity(0.94), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea().allowsHitTesting(false)
+                .transition(.opacity)
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     VStack(spacing: 12) {
@@ -402,9 +409,10 @@ public struct PlayerScreenView: View {
                 subtitleStyle.fontSize = 66
                 subtitleStyle.foregroundHex = "#FFD859"
                 subtitleStyle.bottomInset = 8
-                showHUD = true
-                showTechStats = true
-                activeDrawer = .subtitles
+                let clean = ProcessInfo.processInfo.environment["CINEDECK_CLEAN_PREVIEW"] == "1"
+                showHUD = !clean
+                showTechStats = false
+                activeDrawer = clean ? nil : .subtitles
                 return
             }
             UIApplication.shared.isIdleTimerDisabled = true
@@ -1178,29 +1186,9 @@ public struct PlayerScreenView: View {
     // MARK: - 贴底视觉组件
 
     private var previewCinemaBackdrop: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.06, green: 0.11, blue: 0.22),
-                    Color(red: 0.16, green: 0.11, blue: 0.26),
-                    Color(red: 0.03, green: 0.05, blue: 0.09)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            Circle()
-                .fill(RadialGradient(colors: [Color.orange.opacity(0.45), Color.clear], center: .center, startRadius: 10, endRadius: 340))
-                .frame(width: 680, height: 680)
-                .offset(x: -220, y: -60)
-            Circle()
-                .fill(RadialGradient(colors: [TVTokens.Color.accent.opacity(0.32), Color.clear], center: .center, startRadius: 20, endRadius: 420))
-                .frame(width: 820, height: 820)
-                .offset(x: 240, y: 120)
-        }
-        .ignoresSafeArea()
+        CinemaArtwork().ignoresSafeArea()
     }
 
-    /// tvOS Liquid Glass 居中悬浮快进胶囊：尽量贴近底边（bottom=14）
     private var compactBottomScrubBar: some View {
         let barColor = Color(cdHex: env.settings.scrubBarColorHex)
         let displayTime = isFastPlaying ? coordinator.currentTime : scrub.synchronizedDisplayTime
@@ -1310,10 +1298,10 @@ public struct PlayerScreenView: View {
     }
 
     private var floatingTransportHUD: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .center, spacing: 14) {
-                Text(TVTitleFormatter.cleanDisplayTitle(activeEntry.name))
-                    .font(.system(size: 26, weight: .bold))
+                Text(CinemaName.title(activeEntry.name))
+                    .font(.system(size: 38, weight: .bold))
                     .lineLimit(1)
 
                 VideoBadgeRow(activeEntry.badges, maxCount: 4)
@@ -1321,7 +1309,7 @@ public struct PlayerScreenView: View {
                 Spacer(minLength: 12)
 
                 Text(previewOpenHUD ? "01:08:40 / 02:49:00" : "\(formatTime(coordinator.currentTime)) / \(formatTime(coordinator.duration))")
-                    .font(.system(size: 23, weight: .bold, design: .monospaced))
+                    .font(.system(size: 23, weight: .medium, design: .rounded))
                     .lineLimit(1).layoutPriority(1)
                     .foregroundStyle(TVTokens.Color.secondaryText)
             }
@@ -1329,8 +1317,8 @@ public struct PlayerScreenView: View {
             TVProgressBar(
                 progress: previewOpenHUD ? (4120.0 / 10140.0) : (coordinator.currentTime / max(1, coordinator.duration)),
                 tint: Color(cdHex: env.settings.scrubBarColorHex),
-                secondaryTint: TVTokens.Color.violet,
-                height: 9
+                secondaryTint: Color(cdHex: env.settings.scrubBarColorHex),
+                height: 6
             )
 
             HStack(spacing: 12) {
@@ -1339,16 +1327,16 @@ public struct PlayerScreenView: View {
                     togglePlayPause()
                     scheduleHUDAutoHide()
                 } label: {
-                    Label(coordinator.isPlaying && !previewOpenHUD ? "暂停" : "播放", systemImage: coordinator.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 20, weight: .bold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 22)
-                        .padding(.vertical, 11)
+                    Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 26, weight: .bold))
+                        .frame(width: 62, height: 62)
+                        .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
                 .focused($hudFocus, equals: .playPause)
                 .accessibilityIdentifier("hud.playPause")
                 skipButton(forward: true)
+                Spacer(minLength: 28)
 
                 Button {
                     hudAutoHideTask?.cancel()
@@ -1433,14 +1421,7 @@ public struct PlayerScreenView: View {
                 .focused($hudFocus, equals: .stats)
                 .accessibilityIdentifier("hud.stats")
 
-                Spacer(minLength: 10)
-
-                Text("\(previewOpenHUD ? "KSPlayer 5.6 · HW" : "\(coordinator.activeEngine.displayName) · \(coordinator.isHardwareDecode ? "HW" : "SW")")")
-                    .font(.system(size: 17, weight: .bold, design: .monospaced))
-                    .foregroundStyle(TVTokens.Color.secondaryText)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.08), in: Capsule())
+                Divider().frame(height: 25).padding(.horizontal, 7)
 
                 Button {
                     dismissPlayer()
@@ -1460,7 +1441,7 @@ public struct PlayerScreenView: View {
         .padding(.horizontal, 28)
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tvGlassSurface(cornerRadius: 30, clear: false)
+        .shadow(color: .black.opacity(0.44), radius: 5, y: 2)
         .defaultFocus($hudFocus, .playPause)
         .onAppear {
             if !previewOpenHUD && activeDrawer == nil {
@@ -1624,6 +1605,13 @@ public struct PlayerScreenView: View {
             SubtitleCandidate(fileName: "星际穿越.2014.简体中文+特效.ass", path: "/Subs/interstellar.chs.ass"),
             SubtitleCandidate(fileName: "星际穿越.2014.中英双语.srt", path: "/Subs/interstellar.bilingual.srt")
         ]
+    }
+}
+
+/// Do not use .plain here: a tvOS button's focused material can wash out video.
+private struct VideoInputStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }
 

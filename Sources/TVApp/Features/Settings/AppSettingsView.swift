@@ -21,7 +21,7 @@ public struct AppSettingsView: View {
             switch self {
             case .playback: return "播放与解码"
             case .scrubbing: return "快进与遥控"
-            case .appearance: return "胶囊与视效"
+            case .appearance: return "画面与动效"
             case .storage: return "缓存与片库"
             }
         }
@@ -55,103 +55,40 @@ public struct AppSettingsView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("偏好设置")
-                        .font(TVTokens.Typography.pageTitle)
-                    Text("播放、画面、遥控器与存储")
-                        .font(TVTokens.Typography.secondary)
-                        .foregroundStyle(TVTokens.Color.secondaryText)
-                }
+        VStack(alignment: .leading, spacing: 30) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("设置").font(.system(size: 50, weight: .bold))
                 Spacer()
-                HStack(spacing: 10) {
-                    Circle().fill(TVTokens.Color.emerald).frame(width: 8, height: 8)
-                    Text("CineDeck 影院  ·  0.7.1")
-                        .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(TVTokens.Color.secondaryText)
+                Text("CINEDECK    /    0.8.0")
+                    .font(.system(size: 18, weight: .semibold)).tracking(3)
+                    .foregroundStyle(TVTokens.Color.tertiaryText)
+            }
+            HStack(spacing: 18) {
+                ForEach(SettingsCategory.allCases) { category in
+                    Button { selectedCategory = category } label: {
+                        Label(category.title, systemImage: category.icon)
+                            .font(.system(size: 25, weight: .semibold)).lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 19)
+                    }
+                    .buttonStyle(TVPlayerOptionButtonStyle(isSelected: selectedCategory == category,
+                                                           accentTint: TVTokens.Color.accent, cornerRadius: 22))
+                    .accessibilityIdentifier("settings.category")
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .tvGlassSurface(cornerRadius: TVTokens.Radius.capsule, clear: true)
             }
             .focusSection()
-
-            HStack(alignment: .top, spacing: 32) {
-                sidebar
-                    .frame(width: 400)
-                    .focusSection()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        categoryDetailContent
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    categoryDetailContent
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .id(selectedCategory)
-                .animation(TVTokens.Motion.panel, value: selectedCategory)
-                .focusSection()
+                .padding(.horizontal, 12).padding(.vertical, 10)
             }
+            .id(selectedCategory)
+            .focusSection()
         }
-        .padding(.horizontal, TVTokens.Spacing.pageHorizontal)
-        .padding(.top, 24)
-        .padding(.bottom, 32)
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            ForEach(SettingsCategory.allCases) { category in
-                let isActive = selectedCategory == category
-                Button {
-                    withAnimation(TVTokens.Motion.panel) {
-                        selectedCategory = category
-                    }
-                } label: {
-                    HStack(spacing: 16) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(isActive ? category.tint : Color.clear)
-                            .frame(width: 5, height: 42)
-
-                        Image(systemName: category.icon)
-                            .font(.system(size: 24, weight: .semibold))
-                            .frame(width: 52, height: 52)
-                            .background(category.tint.opacity(isActive ? 0.32 : 0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .foregroundStyle(isActive ? .white : category.tint)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(category.title)
-                                .font(.system(size: 25, weight: .bold))
-                            Text(category.subtitle)
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                }
-                .buttonStyle(TVListRowButtonStyle(accentTint: category.tint))
-                .accessibilityIdentifier("settings.category")
-            }
-
-            Spacer(minLength: 12)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Label("实时胶囊高亮：\(currentColorPresetName)", systemImage: "paintpalette.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Color(cdHex: env.settings.scrubBarColorHex))
-                Text("快进挡位：\(env.settings.scrubMode.displayName)")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(TVTokens.Color.secondaryText)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .tvGlassSurface(cornerRadius: TVTokens.Radius.card, clear: true)
-        }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 100)
+        .padding(.top, 30)
+        .padding(.bottom, 30)
     }
 
     @ViewBuilder
@@ -180,7 +117,7 @@ public struct AppSettingsView: View {
                 }
             }
 
-            settingCard(title: "快进变速曲线（实时画面同步）", subtitle: "长按方向键时的非线性倍速曲线，UI 倍速始终与真实解码帧率闭环锁步") {
+            settingCard(title: "快进变速曲线（实时画面同步）", subtitle: "长按方向键时的非线性倍速曲线，预览直接取自原片") {
                 gridChoices(
                     items: AppSettings.ScrubMode.allCases.map { ($0, $0.displayName) },
                     columns: 3,

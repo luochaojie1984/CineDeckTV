@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class RemoteTests: XCTestCase {
     @MainActor
@@ -92,6 +93,11 @@ final class RemoteTests: XCTestCase {
         let deadline = Date().addingTimeInterval(3)
         while surface.exists && !surface.hasFocus && Date() < deadline { Thread.sleep(forTimeInterval: 0.15) }
         XCTAssertTrue(surface.hasFocus, "Focus did not return to the video")
+        // Orbit has nearly black negative space on the left. A system focus
+        // material over the video lifts the black level even without controls.
+        XCTAssertLessThanOrEqual(surface.frame.width, 64)
+        XCTAssertLessThanOrEqual(surface.frame.height, 64)
+        verifyVideoContrast()
         remote.press(.right)
         XCTAssertEqual(surface.value as? String, "step.right")
         remote.press(.left, forDuration: 0.8)
@@ -102,5 +108,34 @@ final class RemoteTests: XCTestCase {
         XCTAssertTrue(hud.waitForNonExistence(timeout: 3))
         remote.press(.menu)
         check(app, "home.hero")
+    }
+
+    @MainActor
+    private func verifyVideoContrast() {
+        guard let frame = XCUIScreen.main.screenshot().image.cgImage else {
+            return XCTFail("No clean frame")
+        }
+        let w = 160, h = 90
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        rgba.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                                    bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(frame, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        var dark = [Int](), bright = [Int]()
+        for y in 18..<72 {
+            for x in 12..<153 {
+                let i = 4 * (y * w + x)
+                let value = (Int(rgba[i]) + Int(rgba[i+1]) + Int(rgba[i+2])) / 3
+                if x < 34 { dark.append(value) }
+                if x > 85 { bright.append(value) }
+            }
+        }
+        let median = dark.sorted()[dark.count / 2]
+        let highlight = bright.sorted()[bright.count * 99 / 100]
+        print("CONTRAST: dark=\(median), light=\(highlight)")
+        XCTAssertLessThan(median, 45, "White veil over playback")
+        XCTAssertGreaterThan(highlight - median, 85, "Missing video contrast")
     }
 }

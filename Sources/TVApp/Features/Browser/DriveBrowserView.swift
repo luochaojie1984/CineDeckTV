@@ -116,6 +116,7 @@ private struct DriveDirectoryPage: View {
 
     /// 默认横条列表排列（使用新 key 确保升级安装立即生效）。
     @AppStorage("cinedeck.browser.viewStyleV2") private var storedIsGrid = false
+    @FocusState private var highlightedPath: String?
     @State private var entries: [VFSEntry] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -128,6 +129,7 @@ private struct DriveDirectoryPage: View {
 
     /// 严格仅展示「文件夹」与「可播放视频」，自动隐藏字幕文件与不支持播放的杂项文件。
     @State private var visibleEntries: [VFSEntry] = []
+    @State private var indexByPath: [String: VFSEntry] = [:]
     @State private var directoryCount = 0
     @State private var order = DirectoryOrder.original
     private var videoCount: Int { visibleEntries.count - directoryCount }
@@ -150,6 +152,7 @@ private struct DriveDirectoryPage: View {
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
         }
+        indexByPath = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         visibleEntries = items
     }
 
@@ -201,16 +204,18 @@ private struct DriveDirectoryPage: View {
                     emptyFolderCard
                         .focusSection()
                 } else {
-                    ScrollView {
-                        if effectiveIsGrid {
-                            gridContent(source: source)
-                                .focusSection()
-                        } else {
-                            listContent(source: source)
+                    if effectiveIsGrid {
+                        ScrollView { gridContent(source: source) }.focusSection()
+                    } else {
+                        HStack(alignment: .top, spacing: 42) {
+                            featurePanel(source: source)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.top, 14)
+                            ScrollView { listContent(source: source) }
+                                .frame(width: 934)
                                 .focusSection()
                         }
                     }
-                    .focusSection()
                 }
             } else {
                 noSourceCard
@@ -237,8 +242,7 @@ private struct DriveDirectoryPage: View {
             guard let (owner, item) = queuedPlayback else { return }
             queuedPlayback = nil
             guard owner == source else { return }
-            metadataLoader.cancelInFlight()
-            onPlay(owner, item)
+            startVideo(owner, item)
         }) { videoEntry in
             if let source {
                 VideoDetailSheetView(
@@ -273,40 +277,11 @@ private struct DriveDirectoryPage: View {
                 .layoutPriority(1)
             }
 
-            HStack(spacing: 16) {
-                Image(systemName: (source?.kind ?? .smb) == .smb ? "externaldrive.fill.badge.wifi" : "globe")
-                    .font(.system(size: 26, weight: .semibold))
-                    .frame(width: 54, height: 54)
-                    .background(TVTokens.Color.accent.opacity(0.22), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .foregroundStyle(TVTokens.Color.accent)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 10) {
-                        Text(source?.name ?? "未连接片源")
-                            .font(TVTokens.Typography.directoryTitle)
-                            .lineLimit(1)
-                        if !visibleEntries.isEmpty {
-                            Text("\(directoryCount) 目录 · \(videoCount) 视频")
-                                .lineLimit(1)
-                                .font(.system(size: 16, weight: .bold))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 4)
-                                .background(.white.opacity(0.10), in: Capsule())
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(TVTokens.Color.accent)
-                        Text(breadcrumb)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(TVTokens.Color.secondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(source?.name ?? "片库").font(.system(size: 40, weight: .bold)).lineLimit(1)
+                Text(breadcrumb).font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(TVTokens.Color.secondaryText)
+                    .lineLimit(1).truncationMode(.middle)
             }
 
             Spacer()
@@ -394,351 +369,147 @@ private struct DriveDirectoryPage: View {
             }
             .layoutPriority(1)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel, clear: false)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 22)
+        .overlay(alignment: .bottom) { Divider().overlay(.white.opacity(0.15)) }
     }
 
-    /// 纯净横条列表：全宽胶囊横条 + 严格边框内聚焦效果，无左侧树干竖线与分支横线。
-    private func listContent(source: MediaSourceConfig) -> some View {
-        let items = visibleEntries
-
-        return LazyVStack(alignment: .leading, spacing: 12) {
-            // 当前目录标头行
-            HStack(spacing: 12) {
-                Image(systemName: isAtRoot ? "externaldrive.connected.to.line.below.fill" : "folder.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(isAtRoot ? TVTokens.Color.accent : TVTokens.Color.folderTint)
-                Text(isAtRoot ? "\(source.name)（共享根目录）" : (pathSegments.last ?? currentPath))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .font(.system(size: 21, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.92))
-                Text("仅显示文件夹与可播放视频")
-                    .font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(TVTokens.Color.accent.opacity(0.16), in: Capsule())
-                    .foregroundStyle(TVTokens.Color.accent)
-                Spacer()
-            }
-            .padding(.leading, 6)
-            .padding(.bottom, 2)
-
-            ForEach(items) { entry in
-                let theme = TVMediaTheme.palette(forTitle: entry.name, isDirectory: entry.isDirectory, isSubtitle: false)
-                let match = effectiveMetadataEnabled ? metadataLoader.matchesByPath[entry.path] : nil
-                let meta = effectiveMetadataEnabled ? metadataLoader.metadataByPath[entry.path] : nil
-                let dup = effectiveMetadataEnabled ? metadataLoader.duplicateMap[entry.path] : nil
-                let coverImg = effectiveMetadataEnabled ? metadataLoader.thumbnail(for: entry.path) : nil
-                let hasRichCard = effectiveMetadataEnabled && !entry.isDirectory && (meta != nil || coverImg != nil)
-
-                Button {
-                    open(entry, source: source, hasRichCard: hasRichCard)
-                } label: {
-                    HStack(spacing: 18) {
-                        if let coverImg, effectiveMetadataEnabled, !entry.isDirectory {
-                            Image(uiImage: coverImg)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 146, height: 86)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(.white.opacity(0.24), lineWidth: 1)
-                                )
-                        } else {
-                            Image(systemName: theme.symbol)
-                                .font(.system(size: 26, weight: .semibold))
-                                .frame(width: 56, height: 56)
-                                .background(
-                                    LinearGradient(
-                                        colors: [theme.primary.opacity(0.42), theme.secondary.opacity(0.18)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(theme.primary.opacity(0.48), lineWidth: 1)
-                                )
-                                .foregroundStyle(.white)
+    @ViewBuilder
+    private func featurePanel(source: MediaSourceConfig) -> some View {
+        if let item = highlightedPath.flatMap({ indexByPath[$0] }) ?? visibleEntries.first {
+            let meta = effectiveMetadataEnabled ? metadataLoader.metadataByPath[item.path] : nil
+            let still = effectiveMetadataEnabled ? metadataLoader.thumbnail(for: item.path) : nil
+            let title = item.isDirectory ? item.name : (meta?.title ?? CinemaName.title(item.name))
+            VStack(alignment: .leading, spacing: 19) {
+                CinemaArtwork(image: still, tile: artTile(item))
+                    .frame(height: 344)
+                    .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    .overlay(alignment: .bottomLeading) {
+                        if let record = historyRecord(for: item, source: source) {
+                            TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 5)
+                                .padding(22)
                         }
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            if hasRichCard {
-                                HStack(spacing: 10) {
-                                    if let code = meta?.code, !code.isEmpty {
-                                        Text(code)
-                                            .font(.system(size: 15, weight: .heavy, design: .monospaced))
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 3)
-                                            .background(TVTokens.Color.amber.opacity(0.25), in: Capsule())
-                                            .foregroundStyle(TVTokens.Color.amber)
-                                    }
-                                    if let dup, dup.total >= 2 {
-                                        Text("同番号 \(dup.index)/\(dup.total)")
-                                            .font(.system(size: 15, weight: .heavy))
-                                            .padding(.horizontal, 9)
-                                            .padding(.vertical, 3)
-                                            .background(TVTokens.Color.coral.opacity(0.28), in: Capsule())
-                                            .foregroundStyle(TVTokens.Color.coral)
-                                    }
-                                    Text(meta?.title ?? TVTitleFormatter.cleanDisplayTitle(entry.name))
-                                        .font(TVTokens.Typography.listPrimary)
-                                        .lineLimit(1)
-                                }
-
-                                HStack(spacing: 10) {
-                                    if let actors = meta?.actors, !actors.isEmpty {
-                                        Text(actors.prefix(3).joined(separator: " · "))
-                                            .foregroundStyle(.white.opacity(0.88))
-                                            .lineLimit(1)
-                                    }
-                                    if let year = meta?.year {
-                                        Text("· \(String(year))")
-                                    }
-                                    if let studio = meta?.studio {
-                                        Text("· \(studio)")
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-
-                                HStack(spacing: 10) {
-                                    Text(formatSize(entry.size))
-                                        .fontWeight(.bold)
-                                        .foregroundStyle(theme.primary)
-                                    if let vtags = match?.versionTags, !vtags.isEmpty {
-                                        Text("· \(vtags.prefix(4).joined(separator: " / "))")
-                                    }
-                                    Text("· 文件: \(entry.name)")
-                                        .foregroundStyle(TVTokens.Color.tertiaryText)
-                                        .lineLimit(1)
-                                }
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-                            } else {
-                                Text(entry.isDirectory ? entry.name : TVTitleFormatter.cleanDisplayTitle(entry.name))
-                                    .font(TVTokens.Typography.listPrimary)
-                                    .lineLimit(1)
-
-                                if entry.isDirectory {
-                                    HStack(spacing: 8) {
-                                        Text("共享文件夹")
-                                            .foregroundStyle(theme.primary)
-                                        Text("·")
-                                        Text("按确定进入下级目录")
-                                    }
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundStyle(TVTokens.Color.secondaryText)
-                                } else {
-                                    HStack(spacing: 12) {
-                                        Text(entry.fileExtension.uppercased())
-                                            .font(.system(size: 14, weight: .heavy, design: .monospaced))
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 2)
-                                            .background(theme.primary.opacity(0.22), in: Capsule())
-                                            .foregroundStyle(theme.primary)
-                                        Text(formatSize(entry.size))
-                                        if let record = historyRecord(for: entry, source: source), record.duration > 0 {
-                                            Text("·")
-                                            Text("已播 \(Int(record.progress * 100))%")
-                                                .fontWeight(.bold)
-                                                .foregroundStyle(theme.primary)
-                                            TVProgressBar(progress: record.progress, tint: theme.primary, secondaryTint: theme.secondary, height: 5)
-                                                .frame(width: 96)
-                                        }
-                                    }
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundStyle(TVTokens.Color.secondaryText)
-                                }
-                            }
-                        }
-
-                        Spacer(minLength: 16)
-
-                        if entry.isVideo {
-                            if hasRichCard, let subs = match?.subtitleCount, subs > 0 {
-                                Text("字幕 \(subs)")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(TVTokens.Color.emerald.opacity(0.18), in: Capsule())
-                                    .foregroundStyle(TVTokens.Color.emerald)
-                            } else {
-                                VideoBadgeRow(entry.badges, maxCount: 4)
-                            }
-                        } else {
-                            Text("目录")
-                                .font(.system(size: 15, weight: .bold))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(theme.primary.opacity(0.18), in: Capsule())
-                                .foregroundStyle(theme.primary)
-                        }
-
-                        Image(systemName: entry.isDirectory ? "chevron.right" : (hasRichCard ? "info.circle.fill" : "play.circle.fill"))
-                            .font(.system(size: entry.isDirectory ? 20 : 26, weight: .bold))
-                            .foregroundStyle(entry.isDirectory ? TVTokens.Color.secondaryText : theme.primary)
                     }
-                    .padding(.leading, 22)
-                    .padding(.trailing, 22)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(TVListRowButtonStyle(accentTint: theme.primary))
-                .onPlayPauseCommand(perform: entry.isVideo ? {
-                    metadataLoader.cancelInFlight()
-                    onPlay(source, entry)
-                } : nil)
+                Text(item.isDirectory ? "文件夹" : (meta?.code ?? (item.name as NSString).pathExtension.uppercased()))
+                    .font(.system(size: 17, weight: .bold)).tracking(3)
+                    .foregroundStyle(TVTokens.Color.accent).lineLimit(1)
+                Text(title).font(.system(size: 42, weight: .bold)).lineLimit(2)
+                if !item.isDirectory { VideoBadgeRow(item.badges, maxCount: 4) }
+                Text(meta?.plot ?? (item.isDirectory ? "\(directoryCount) 个文件夹   ·   \(videoCount) 部影片" : item.name))
+                    .font(.system(size: 21)).lineSpacing(6)
+                    .foregroundStyle(TVTokens.Color.secondaryText).lineLimit(3)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 12)
+        }
+    }
+
+    private func artTile(_ item: VFSEntry) -> Int {
+        if item.name.contains("星际") || item.name.contains("科幻") { return -1 }
+        return CinemaName.tile(item.name)
+    }
+
+    private func listContent(source: MediaSourceConfig) -> some View {
+        LazyVStack(spacing: 9) {
+            HStack {
+                Text("目录").font(.system(size: 22, weight: .bold))
+                Spacer()
+                Text("\(directoryCount) 个文件夹   ·   \(videoCount) 部影片")
+                    .font(.system(size: 18, weight: .medium)).foregroundStyle(TVTokens.Color.secondaryText)
+            }
+            .padding(.horizontal, 18).padding(.bottom, 10)
+            ForEach(visibleEntries) { item in
+                libraryButton(item, source: source, grid: false)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 14)
+        .padding(12)
     }
 
     private func gridContent(source: MediaSourceConfig) -> some View {
-        LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: TVTokens.Spacing.gridSpacing), count: 3),
-            spacing: TVTokens.Spacing.gridSpacing
-        ) {
-            ForEach(visibleEntries) { entry in
-                let theme = TVMediaTheme.palette(forTitle: entry.name, isDirectory: entry.isDirectory, isSubtitle: false)
-                let match = effectiveMetadataEnabled ? metadataLoader.matchesByPath[entry.path] : nil
-                let meta = effectiveMetadataEnabled ? metadataLoader.metadataByPath[entry.path] : nil
-                let dup = effectiveMetadataEnabled ? metadataLoader.duplicateMap[entry.path] : nil
-                let coverImg = effectiveMetadataEnabled ? metadataLoader.thumbnail(for: entry.path) : nil
-                let hasRichCard = effectiveMetadataEnabled && !entry.isDirectory && (meta != nil || coverImg != nil)
-
-                Button {
-                    open(entry, source: source, hasRichCard: hasRichCard)
-                } label: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ZStack(alignment: .topLeading) {
-                            if let coverImg, effectiveMetadataEnabled, !entry.isDirectory {
-                                Image(uiImage: coverImg)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 154, maxHeight: 154)
-                                    .clipped()
-                                    .overlay(
-                                        LinearGradient(colors: [.black.opacity(0.55), .clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
-                                    )
-                            } else {
-                                LinearGradient(
-                                    colors: [theme.primary.opacity(0.32), theme.secondary.opacity(0.20), Color.black.opacity(0.14)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            }
-
-                            HStack(alignment: .top, spacing: 10) {
-                                if coverImg == nil || entry.isDirectory || !effectiveMetadataEnabled {
-                                    Image(systemName: theme.symbol)
-                                        .font(.system(size: 30, weight: .semibold))
-                                        .frame(width: 58, height: 58)
-                                        .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                                .strokeBorder(.white.opacity(0.24), lineWidth: 1)
-                                        )
-                                        .foregroundStyle(.white)
-                                } else if let code = meta?.code, !code.isEmpty {
-                                    Text(code)
-                                        .font(.system(size: 15, weight: .heavy, design: .monospaced))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(Color.black.opacity(0.62), in: Capsule())
-                                        .foregroundStyle(TVTokens.Color.amber)
-                                }
-
-                                Spacer(minLength: 8)
-
-                                if let dup, dup.total >= 2, effectiveMetadataEnabled {
-                                    Text("同番号 \(dup.index)/\(dup.total)")
-                                        .font(.system(size: 14, weight: .heavy))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 4)
-                                        .background(TVTokens.Color.coral.opacity(0.85), in: Capsule())
-                                        .foregroundStyle(.white)
-                                } else if entry.isVideo {
-                                    VideoBadgeRow(entry.badges, maxCount: 3)
-                                } else {
-                                    Text(theme.tag)
-                                        .font(.system(size: 15, weight: .bold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 5)
-                                        .background(.white.opacity(0.14), in: Capsule())
-                                        .foregroundStyle(.white.opacity(0.92))
-                                }
-                            }
-                            .padding(14)
-                        }
-                        .frame(height: effectiveMetadataEnabled ? 154 : 94)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(hasRichCard ? (meta?.title ?? TVTitleFormatter.cleanDisplayTitle(entry.name)) : (entry.isDirectory ? entry.name : TVTitleFormatter.cleanDisplayTitle(entry.name)))
-                                .font(TVTokens.Typography.gridPrimary)
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if hasRichCard, let actors = meta?.actors, !actors.isEmpty {
-                                Text(actors.prefix(2).joined(separator: " · "))
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(TVTokens.Color.accent)
-                                    .lineLimit(1)
-                            }
-
-                            Spacer(minLength: 2)
-
-                            if entry.isDirectory {
-                                HStack {
-                                    Text("共享文件夹")
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 16, weight: .bold))
-                                }
-                                .font(TVTokens.Typography.tertiary)
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-                            } else {
-                                let record = historyRecord(for: entry, source: source)
-                                if let record, record.duration > 0 {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        TVProgressBar(progress: record.progress, tint: theme.primary, secondaryTint: theme.secondary, height: 6)
-                                        Text("已播 \(Int(record.progress * 100))% · \(formatSize(entry.size))")
-                                            .font(TVTokens.Typography.tertiary)
-                                            .foregroundStyle(TVTokens.Color.secondaryText)
-                                    }
-                                } else {
-                                    HStack {
-                                        Text(theme.tag)
-                                            .foregroundStyle(theme.primary)
-                                        Spacer()
-                                        Text(formatSize(entry.size))
-                                    }
-                                    .font(TVTokens.Typography.tertiary)
-                                    .foregroundStyle(TVTokens.Color.secondaryText)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    }
-                    .frame(height: effectiveMetadataEnabled ? 306 : TVTokens.Size.gridCardHeight)
-                }
-                .buttonStyle(TVCardButtonStyle(focusedScale: 1.0, accentTint: theme.primary))
-                .onPlayPauseCommand(perform: entry.isVideo ? {
-                    metadataLoader.cancelInFlight()
-                    onPlay(source, entry)
-                } : nil)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 30) {
+            ForEach(visibleEntries) { item in
+                libraryButton(item, source: source, grid: true)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(14)
+    }
+
+    private func libraryButton(_ item: VFSEntry, source: MediaSourceConfig, grid: Bool) -> some View {
+        let meta = effectiveMetadataEnabled ? metadataLoader.metadataByPath[item.path] : nil
+        let cover = effectiveMetadataEnabled ? metadataLoader.thumbnail(for: item.path) : nil
+        let rich = effectiveMetadataEnabled && !item.isDirectory && (meta != nil || cover != nil)
+        let title = item.isDirectory ? item.name : (meta?.title ?? TVTitleFormatter.cleanDisplayTitle(item.name))
+        let record = historyRecord(for: item, source: source)
+        let dup = effectiveMetadataEnabled ? metadataLoader.duplicateMap[item.path] : nil
+        let subCount = effectiveMetadataEnabled ? (metadataLoader.matchesByPath[item.path]?.subtitleCount ?? 0) : 0
+        let info = item.isDirectory ? "文件夹" : [
+            (item.name as NSString).pathExtension.uppercased(),
+            formatSize(item.size),
+            subCount > 0 ? "\(subCount) 字幕" : "",
+            dup.map { "版本 \($0.index)/\($0.total)" } ?? ""
+        ].filter { !$0.isEmpty }.joined(separator: "   ·   ")
+        return Button {
+            open(item, source: source, hasRichCard: rich)
+        } label: {
+            if grid {
+                VStack(alignment: .leading, spacing: 8) {
+                    CinemaArtwork(image: cover, tile: artTile(item))
+                        .frame(height: 194)
+                        .overlay(alignment: .topLeading) {
+                            if item.isDirectory {
+                                Image(systemName: "folder.fill").font(.system(size: 30))
+                                    .shadow(radius: 5).padding(20)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if let record {
+                                TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 5)
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                    Text(info).font(.system(size: 17)).lineLimit(1).foregroundStyle(TVTokens.Color.secondaryText)
+                }
+                .padding(10).padding(.bottom, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: 20) {
+                    if let cover, !item.isDirectory {
+                        CinemaArtwork(image: cover)
+                            .frame(width: 106, height: 62)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    } else {
+                        Image(systemName: item.isDirectory ? "folder.fill" : "play.circle")
+                            .foregroundStyle(item.isDirectory ? TVTokens.Color.accent : .white.opacity(0.77))
+                            .font(.system(size: 32, weight: .regular)).frame(width: 60, height: 62)
+                    }
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        Text(info).font(.system(size: 17)).foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if let record {
+                        Text("\(Int(record.progress * 100))%").font(.system(size: 18, weight: .medium)).monospacedDigit()
+                    }
+                    Image(systemName: item.isDirectory ? "chevron.right" : (rich ? "info.circle" : "play.fill"))
+                        .font(.system(size: 18)).foregroundStyle(.white.opacity(0.62))
+                }
+                .padding(.horizontal, 20).padding(.vertical, 14)
+            }
+        }
+        .buttonStyle(TVCardButtonStyle(cornerRadius: 18, fillColor: grid ? .clear : .white.opacity(0.04), focusedScale: grid ? 1.025 : 1))
+        .focused($highlightedPath, equals: item.path)
+        .onPlayPauseCommand(perform: item.isVideo ? {
+            startVideo(source, item)
+        } : nil)
+    }
+
+    private func startVideo(_ source: MediaSourceConfig, _ item: VFSEntry) {
+        if effectiveMetadataEnabled {
+            ReelMemory.remember(metadataLoader.thumbnail(for: item.path), source: source.id, path: item.path)
+        }
+        metadataLoader.cancelInFlight()
+        onPlay(source, item)
     }
 
     private var emptyFolderCard: some View {
@@ -817,8 +588,7 @@ private struct DriveDirectoryPage: View {
             if hasRichCard && effectiveMetadataEnabled {
                 selectedDetailVideo = entry
             } else {
-                metadataLoader.cancelInFlight()
-                onPlay(source, entry)
+                startVideo(source, entry)
             }
         }
     }

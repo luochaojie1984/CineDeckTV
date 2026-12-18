@@ -30,28 +30,16 @@ public struct SourceManagerView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("服务器与共享源")
-                            .font(TVTokens.Typography.pageTitle)
-                        Text("直连局域网 SMB2/3 与 WebDAV · 常驻预读与 20 MB 真实吞吐测速")
-                            .font(TVTokens.Typography.secondary)
-                            .foregroundStyle(TVTokens.Color.secondaryText)
-                    }
+                    Text("服务器").font(.system(size: 50, weight: .bold))
                     Spacer()
-                    AdaptiveGlassContainer(spacing: 14) {
-                        Button {
-                            editingConfig = nil
-                            isCreatingNew = true
-                        } label: {
-                            Label("添加 SMB / WebDAV", systemImage: "plus.circle.fill")
-                                .font(TVTokens.Typography.button)
-                                .padding(.horizontal, 26)
-                                .padding(.vertical, 14)
-                        }
-                        .tvAdaptiveGlassButtonStyle(prominent: true)
-                        .tint(TVTokens.Color.accent)
-                        .accessibilityIdentifier("sources.add")
+                    Button {
+                        editingConfig = nil
+                        isCreatingNew = true
+                    } label: {
+                        Label("添加服务器", systemImage: "plus")
                     }
+                    .buttonStyle(PremiereStyle())
+                    .accessibilityIdentifier("sources.add")
                 }
                 .focusSection()
 
@@ -62,7 +50,7 @@ public struct SourceManagerView: View {
                             .foregroundStyle(TVTokens.Color.emerald)
                         Text("尚未配置任何局域网服务器")
                             .font(TVTokens.Typography.sectionTitle)
-                        Text("点击右上角「添加 SMB / WebDAV」，支持 Windows / Synology / 威联通 / Alist 与 WebDAV。")
+                        Text("选择「添加服务器」，连接 SMB 或 WebDAV 共享。")
                             .font(TVTokens.Typography.secondary)
                             .foregroundStyle(TVTokens.Color.secondaryText)
                     }
@@ -139,64 +127,27 @@ public struct SourceManagerView: View {
         let tint = src.kind == .smb ? TVTokens.Color.accent : TVTokens.Color.violet
         let hasCred = env.hasSavedPassword(for: src.id) && !src.enableAnonymous
 
-        return VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 16) {
-                Image(systemName: src.kind == .smb ? "externaldrive.fill.badge.wifi" : "globe")
-                    .font(.system(size: 30, weight: .semibold))
-                    .frame(width: 64, height: 64)
-                    .background(
-                        LinearGradient(colors: [tint.opacity(0.45), tint.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(tint.opacity(0.55), lineWidth: 1)
-                    )
-                    .foregroundStyle(.white)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(src.name)
-                        .font(TVTokens.Typography.sectionTitle)
-                        .lineLimit(1)
-                    HStack(spacing: 10) {
-                        Text(src.kind.displayName)
-                            .font(.system(size: 16, weight: .bold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 3)
-                            .background(tint.opacity(0.24), in: Capsule())
-                            .foregroundStyle(tint)
-
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(hasCred ? TVTokens.Color.emerald : TVTokens.Color.amber)
-                                .frame(width: 8, height: 8)
-                            Text(hasCred ? "已保存凭据" : (src.enableAnonymous ? "匿名访客" : "未存密码"))
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-                        }
-                    }
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(src.kind.displayName, systemImage: src.kind == .smb ? "server.rack" : "globe")
+                        .font(.system(size: 22, weight: .bold))
+                    Spacer()
+                    Text(hasCred ? "已保存凭据" : (src.enableAnonymous ? "访客" : "未存密码"))
+                        .font(.system(size: 18, weight: .medium))
                 }
                 Spacer()
+                Text(src.name).font(.system(size: 34, weight: .bold)).lineLimit(1)
+                Text("\(src.host):\(String(src.port))   ·   \(src.sharePath.isEmpty ? "/" : src.sharePath)")
+                    .lineLimit(1).truncationMode(.middle)
+                    .font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.78))
             }
-
-            HStack(spacing: 16) {
-                Label("\(src.host):\(String(src.port))", systemImage: "network")
-                    .lineLimit(1)
-                Text("·")
-                    .foregroundStyle(TVTokens.Color.tertiaryText)
-                Label(src.sharePath.isEmpty ? "/" : src.sharePath, systemImage: "folder")
-                    .lineLimit(1)
-                Spacer()
+            .padding(30).frame(height: 225)
+            .background {
+                CinemaArtwork(tile: src.kind == .smb ? 3 : 1)
+                    .overlay(LinearGradient(colors: [.black.opacity(0.38), .black.opacity(0.80)],
+                                            startPoint: .top, endPoint: .bottom))
             }
-            .font(.system(size: 19, weight: .medium, design: .monospaced))
-            .foregroundStyle(TVTokens.Color.secondaryText)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(.white.opacity(0.10), lineWidth: 1)
-            )
 
             HStack(spacing: 10) {
                 Button {
@@ -245,10 +196,11 @@ public struct SourceManagerView: View {
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: tint, cornerRadius: 16))
                 .accessibilityLabel("移除服务器")
             }
+            .padding(24)
             .focusSection()
         }
-        .padding(26)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel, clear: false, tint: tint.opacity(0.08))
+        .background(Color.white.opacity(0.065))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .focusSection()
     }
 

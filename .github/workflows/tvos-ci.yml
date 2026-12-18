@@ -83,7 +83,7 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.7.1" and str(build_ver) == "17", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.8.0" and str(build_ver) == "18", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
@@ -111,20 +111,20 @@ jobs:
           PY
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.7.1-IPA
+          name: CineDeckTV-Scraper-Dual-v0.8.0-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.8.0-Unsigned.ipa.sha256
             engines.json
           retention-days: 30
 
@@ -175,6 +175,12 @@ jobs:
             ls -lh "screenshots/${screen}.png"
             test -s "screenshots/${screen}.png"
           done
+          xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
+          SIMCTL_CHILD_CINEDECK_CLEAN_PREVIEW=1 SIMCTL_CHILD_CINEDECK_PREVIEW_SCREEN=player-hud xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper
+          sleep 4
+          xcrun simctl io "$UDID" screenshot screenshots/player-clean.png
+          test -s screenshots/player-clean.png
+
       - name: Live Playback Smoke Test (Real FSPlayer + LocalHTTPStreamProxy + DisplayModeCoordinator)
         run: |
           set -euo pipefail
@@ -335,11 +341,11 @@ jobs:
           xcodebuild test -project CineDeckTV.xcodeproj -scheme RemoteCheck \
             -destination "platform=tvOS Simulator,id=$UDID" -parallel-testing-enabled NO \
             -configuration Debug SYMROOT="$(pwd)/sim-build" 2>&1 | tee remote-log.txt || {
-              grep -E 'BOUNDS |Test Case |Executed .* tests|error:' remote-log.txt > screenshots/remote.txt || true
+              grep -E 'CONTRAST:|BOUNDS |Test Case |Executed .* tests|error:' remote-log.txt > screenshots/remote.txt || true
               grep -Ei 'error:|Testing failed|Test Case .*failed' remote-log.txt | head -20 | cut -c1-540 | while IFS= read -r problem; do echo "::error::$problem"; done
               exit 1
             }
-          grep -E 'BOUNDS |Test Case .*passed|Executed .* tests' remote-log.txt > screenshots/remote.txt
+          grep -E 'CONTRAST:|BOUNDS |Test Case .*passed|Executed .* tests' remote-log.txt > screenshots/remote.txt
           grep -q 'testRemote.*passed' screenshots/remote.txt
           grep -q 'testNestedViews.*passed' screenshots/remote.txt
           grep -q 'testPages.*passed' screenshots/remote.txt

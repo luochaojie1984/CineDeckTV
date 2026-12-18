@@ -61,58 +61,23 @@ public struct HistoryView: View {
                     .padding(60)
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
                 } else {
-                    LazyVStack(spacing: 16) {
-                        ForEach(env.history) { record in
-                            let theme = TVMediaTheme.palette(forTitle: record.title)
-                            let entry = VFSEntry(path: record.path, name: record.title, isDirectory: false, size: 0, modifiedAt: nil)
-                            Button {
-                                onResumeRecord(record)
-                            } label: {
-                                HStack(spacing: 22) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                            .fill(LinearGradient(colors: [theme.primary.opacity(0.45), theme.secondary.opacity(0.24)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                            .frame(width: 68, height: 68)
-                                        Image(systemName: "play.fill")
-                                            .font(.system(size: 28, weight: .bold))
-                                            .foregroundStyle(.white)
-                                    }
-
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        Text(TVTitleFormatter.cleanDisplayTitle(record.title))
-                                            .font(TVTokens.Typography.listPrimary)
-                                            .lineLimit(1)
-
-                                        HStack(spacing: 14) {
-                                            Text("进度 \(Int(record.progress * 100))%")
-                                                .font(.system(size: 18, weight: .bold))
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 3)
-                                                .background(theme.primary.opacity(0.24), in: Capsule())
-                                                .foregroundStyle(theme.primary)
-                                            Text("\(formatClock(record.position)) / \(formatClock(record.duration))")
-                                            Text("·")
-                                            Text("剩余 \(Int(max(1, record.remaining / 60))) 分钟")
-                                        }
-                                        .font(TVTokens.Typography.secondary)
-                                        .foregroundStyle(TVTokens.Color.secondaryText)
-
-                                        TVProgressBar(progress: record.progress, tint: theme.primary, secondaryTint: theme.secondary, height: 6)
-                                    }
-
-                                    Spacer(minLength: 16)
-
-                                    VideoBadgeRow(entry.badges, maxCount: 4)
-                                }
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 18)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 28) {
+                    ForEach(env.history) { record in
+                        Button { onResumeRecord(record) } label: {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ScreeningTile(record: record, image: env.settings.enableMetadataDisplay ? ReelMemory.image(record) : nil)
+                                Text("\(formatClock(record.position))   /   \(formatClock(record.duration))")
+                                    .font(.system(size: 18)).monospacedDigit()
+                                    .foregroundStyle(TVTokens.Color.secondaryText)
+                                    .padding(.leading, 12).padding(.bottom, 10)
                             }
-                            .buttonStyle(TVListRowButtonStyle(accentTint: theme.primary))
+                        }
+                        .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: .clear))
                         .accessibilityIdentifier("history.resume")
                         .onPlayPauseCommand { onResumeRecord(record) }
-                        }
                     }
-                    .padding(.horizontal, 12)
+                }
+                .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .focusSection()
                 }
