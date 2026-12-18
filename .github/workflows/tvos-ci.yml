@@ -41,6 +41,7 @@ jobs:
           xcodegen generate
       - name: Build tvOS Release (unsigned)
         run: |
+          set -o pipefail
           xcodebuild clean build \
             -project CineDeckTV.xcodeproj \
             -scheme CineDeckTV \
@@ -50,7 +51,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" \
-            SYMROOT="$(pwd)/build"
+            SYMROOT="$(pwd)/build" 2>&1 | tee xcode-log.txt || {
+              grep -i 'error:' xcode-log.txt | head -10 | while IFS= read -r problem; do echo "::error::$problem"; done
+              exit 1
+            }
       - name: Verify embedded frameworks and Info.plist keys
         run: |
           set -euo pipefail
@@ -79,11 +83,14 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.6.1" and str(build_ver) == "15", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.7.0" and str(build_ver) == "16", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
           otool -L "$APP/CineDeckTV" | grep -q "AVKit.framework/AVKit" || { echo "::error::AVKit.framework not linked in CineDeckTV binary!"; exit 1; }
+          test -s "$APP/Frameworks/libmpv.framework/libmpv" || { echo "::error::Missing libmpv binary"; exit 1; }
+          otool -L "$APP/CineDeckTV" > app-linked.txt
+          grep 'libmpv.framework/libmpv' app-linked.txt || { echo "::error::App not linked to mpv"; exit 1; }
           ls -la "$APP/Frameworks"
       - name: Verify actual engine pins and record SDK
         run: |
@@ -93,9 +100,10 @@ jobs:
           for lock in pathlib.Path("CineDeckTV.xcodeproj").rglob("Package.resolved"):
               for pin in json.loads(lock.read_text())["pins"]:
                   pins[pin["identity"].lower()] = pin["state"]
-          versions = {k: pins[k] for k in ("ksplayer", "fsplayer-spm")}
+          versions = {k: pins[k] for k in ("ksplayer", "fsplayer-spm", "ffmpegkit")}
           assert versions["ksplayer"]["version"] == "5.6.2"
           assert versions["fsplayer-spm"]["version"] == "1.1.5"
+          assert versions["ffmpegkit"]["version"] == "9.0.2"
           versions["tvOS SDK"] = subprocess.check_output(["xcrun", "--sdk", "appletvos", "--show-sdk-version"], text=True).strip()
           versions["AVPlayer"] = "AVFoundation (on-device tvOS)"
           pathlib.Path("engines.json").write_text(json.dumps(versions, indent=2))
@@ -103,20 +111,20 @@ jobs:
           PY
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.6.1-IPA
+          name: CineDeckTV-Scraper-Dual-v0.7.0-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa.sha256
             engines.json
           retention-days: 30
 
@@ -137,6 +145,7 @@ jobs:
           xcodegen generate
       - name: Build Debug app for tvOS Simulator
         run: |
+          set -o pipefail
           xcodebuild clean build \
             -project CineDeckTV.xcodeproj \
             -scheme CineDeckTV \
@@ -144,7 +153,10 @@ jobs:
             -destination 'generic/platform=tvOS Simulator' \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
-            SYMROOT="$(pwd)/sim-build"
+            SYMROOT="$(pwd)/sim-build" 2>&1 | tee xcode-log.txt || {
+              grep -i 'error:' xcode-log.txt | head -10 | while IFS= read -r problem; do echo "::error::$problem"; done
+              exit 1
+            }
       - name: Boot tvOS Simulator and capture 6 screen previews
         run: |
           set -euo pipefail
@@ -304,6 +316,17 @@ jobs:
           fi
           grep -q "first-frame" "$SMOKE_STATUS" || echo "::warning::first-frame marker not logged within 6s (check screenshot)"
           xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
+          MPV_STATUS="$DATA_DIR/tmp/mpv-status.txt"
+          SIMCTL_CHILD_CINEDECK_MPV_TEST=1 SIMCTL_CHILD_CINEDECK_SMOKE_TEST_VIDEO="$SMOKE_MP4" SIMCTL_CHILD_CINEDECK_SMOKE_TEST_STATUS="$MPV_STATUS" xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper
+          for attempt in {1..25}; do
+            if grep -q 'mpv-seek-ok' "$MPV_STATUS" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cat "$MPV_STATUS" || true
+          grep -q 'mpv-prepared' "$MPV_STATUS" || { echo "::error::MPV not loaded"; exit 1; }
+          grep -q 'mpv-seek-ok' "$MPV_STATUS" || { echo "::error::MPV seek test failed: $(tail -5 "$MPV_STATUS" | tr '\n' ' ')"; exit 1; }
+          cp "$MPV_STATUS" screenshots/mpv-status.txt
+          xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
       - name: Upload tvOS 27 Simulator screenshots
         uses: actions/upload-artifact@v4
         with:
@@ -311,4 +334,5 @@ jobs:
           path: |
             screenshots/*.png
             screenshots/live-preview.txt
+            screenshots/mpv-status.txt
           retention-days: 30

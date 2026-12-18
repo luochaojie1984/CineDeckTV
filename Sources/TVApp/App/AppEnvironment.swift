@@ -90,6 +90,11 @@ public final class AppEnvironment: ObservableObject {
         self.smokeTestPlayback = smokeTestPlayback
         if previewScenario != nil || smokeTestPlayback != nil {
             var initialSettings = AppSettings()
+            #if targetEnvironment(simulator)
+            if smokeTestPlayback != nil && ProcessInfo.processInfo.environment["CINEDECK_MPV_TEST"] == "1" {
+                initialSettings.enginePreference = .mpv
+            }
+            #endif
             if previewScenario == .browserScraped {
                 initialSettings.enableMetadataDisplay = true
             }

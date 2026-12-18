@@ -219,6 +219,10 @@ public struct PlayerBottomSettingsPanel: View {
                             onInteraction()
                             onSwitchEngine(.ksplayer)
                         }
+                        optionPill("MPV", selected: coordinator.activeEngine == .mpv, tint: TVTokens.Color.amber) {
+                            onInteraction()
+                            onSwitchEngine(.mpv)
+                        }
                         optionPill("FSPlayer", selected: coordinator.activeEngine == .fsplayer && coordinator.currentPreference == .fsplayer, tint: TVTokens.Color.emerald) {
                             onInteraction()
                             onSwitchEngine(.fsplayer)

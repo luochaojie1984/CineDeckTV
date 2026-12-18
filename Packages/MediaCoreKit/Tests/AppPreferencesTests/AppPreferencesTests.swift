@@ -61,7 +61,7 @@ struct AppPreferencesTests {
         #expect(legacyDecoded.scrubBarColorHex == "#38BDF8")
     }
 
-    @Test("三引擎偏好包含 KSPlayer / FSPlayer / AVPlayer 且默认自动 KS 优先")
+    @Test("四引擎偏好包含 KSPlayer / MPV / FSPlayer / AVPlayer 且默认自动 KS 优先")
     func ksplayerEnginePreferenceRoundTrip() throws {
         var settings = AppSettings()
         #expect(settings.enginePreference == .automatic)
@@ -111,3 +111,15 @@ struct AppPreferencesTests {
     }
 }
 
+
+@Test("MPV remains explicitly opt-in and survives persistence")
+func mpvSelection() throws {
+    var settings = AppSettings()
+    #expect(settings.enginePreference == .automatic)
+    settings.enginePreference = .mpv
+    let data = try JSONEncoder().encode(settings)
+    let saved = try JSONDecoder().decode(AppSettings.self, from: data)
+    #expect(saved.enginePreference == .mpv)
+    #expect(AppSettings.EnginePreference(rawValue: "ksplayer") == .ksplayer)
+    #expect(AppSettings.EnginePreference(rawValue: "mpv") == .mpv)
+}

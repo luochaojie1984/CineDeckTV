@@ -11,6 +11,9 @@ packages:
   KSPlayer:
     url: https://github.com/kingslay/KSPlayer.git
     exactVersion: 5.6.2
+  FFmpegKit:
+    url: https://github.com/kingslay/FFmpegKit.git
+    exactVersion: 9.0.2
   FSPlayer:
     url: https://github.com/debugly/FSPlayer-SPM.git
     exactVersion: 1.1.5
@@ -50,6 +53,8 @@ targets:
         product: KSPlayer
       - package: KSPlayer
         product: KSPlayerUI
+      - package: FFmpegKit
+        product: libmpv
       - package: FSPlayer
         product: FSPlayer
       # 源码编译的动态包：必须显式 embed
@@ -61,8 +66,8 @@ targets:
       path: Sources/TVApp/Info.plist
       properties:
         CFBundleDisplayName: "CineDeck 影院"
-        CFBundleShortVersionString: "0.6.1"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "0.7.0"
+        CFBundleVersion: "16"
         NSLocalNetworkUsageDescription: "用于发现并访问局域网内的 SMB / WebDAV 影音服务器"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

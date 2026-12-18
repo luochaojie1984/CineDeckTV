@@ -2,17 +2,18 @@ import Foundation
 import UIKit
 import SubtitleKit
 
-/// 三引擎路由：默认 KSPlayer 5.6.2 为主力（真机），同时完整保留 FSPlayer 与 AVPlayer；
+/// 四引擎路由：默认 KSPlayer 5.6.2 为主力（真机），同时完整保留 FSPlayer 与 AVPlayer；
 /// 自动模式下按 KSPlayer -> FSPlayer -> AVPlayer 无感回退，亦支持播放中随时热切内核与软硬解码。
 @MainActor
 public final class PlaybackCoordinator: ObservableObject {
     public enum EngineKind: String, Sendable, CaseIterable {
-        case automatic, ksplayer, fsplayer, avplayer
+        case automatic, ksplayer, fsplayer, mpv, avplayer
         public var displayName: String {
             switch self {
             case .automatic: return "自动 (KS 优先)"
             case .ksplayer: return "KSPlayer"
             case .fsplayer: return "FSPlayer"
+            case .mpv: return "MPV"
             case .avplayer: return "AVPlayer"
             }
         }
@@ -20,6 +21,7 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public let ksEngine = KSEngineAdapter()
     public let fsEngine = FSPlayerEngineAdapter()
+    public let mpvEngine = MPVEngineAdapter()
     public let avEngine = AVPlayerEngineAdapter()
 
     @Published public private(set) var activeEngine: EngineKind = KSEngineAdapter.isAvailable ? .ksplayer : .fsplayer
@@ -85,6 +87,8 @@ public final class PlaybackCoordinator: ObservableObject {
         currentPlaybackRate = options.playbackRate
         currentScalingMode = options.scaling
 
+        isBuffering = false
+        mpvEngine.shutdown()
         switch preference {
         case .automatic:
             if KSEngineAdapter.isAvailable {
@@ -101,6 +105,8 @@ public final class PlaybackCoordinator: ObservableObject {
             }
         case .fsplayer:
             startFS(url: url, startAt: startAt, options: options, allowFallback: false)
+        case .mpv:
+            startMPV(url: url, startAt: startAt, options: options)
         case .avplayer:
             startAV(url: url, startAt: startAt, options: options)
         }
@@ -119,6 +125,7 @@ public final class PlaybackCoordinator: ObservableObject {
     }
 
     public func seek(to time: TimeInterval, accurate: Bool = false) {
+        seekEpoch &+= 1
         current?.seek(to: time, accurate: accurate)
         currentTime = max(0, time)
     }
@@ -130,6 +137,8 @@ public final class PlaybackCoordinator: ObservableObject {
         let epoch = seekEpoch
         let engine = activeEngine
         switch engine {
+        case .mpv:
+            _ = await mpvEngine.seekAndWait(clamped, accurate: accurate)
         case .ksplayer:
             // Keep the core paused until we know this is still the newest seek.
             await ksEngine.seekAsync(to: clamped, accurate: accurate, autoPlay: false)
@@ -148,6 +157,8 @@ public final class PlaybackCoordinator: ObservableObject {
         let epoch = seekEpoch
         let actual: TimeInterval
         switch activeEngine {
+        case .mpv:
+            actual = await mpvEngine.seekAndWait(time, accurate: false)
         case .ksplayer:
             actual = await ksEngine.seekToKeyframePreview(at: time)
         case .fsplayer, .automatic:
@@ -161,6 +172,7 @@ public final class PlaybackCoordinator: ObservableObject {
     }
 
     public func stepToNextFrame() {
+        if activeEngine == .mpv { mpvEngine.step(); return }
         if activeEngine == .fsplayer {
             fsEngine.stepToNextFrame()
             currentTime = fsEngine.currentTime
@@ -171,6 +183,7 @@ public final class PlaybackCoordinator: ObservableObject {
         currentOptions.playbackRate = rate
         currentPlaybackRate = rate
         switch activeEngine {
+        case .mpv: mpvEngine.setPlaybackRate(rate)
         case .ksplayer: ksEngine.setPlaybackRate(rate)
         case .fsplayer, .automatic: fsEngine.setPlaybackRate(rate)
         case .avplayer: avEngine.setPlaybackRate(rate)
@@ -181,6 +194,7 @@ public final class PlaybackCoordinator: ObservableObject {
         currentOptions.scaling = scaling
         currentScalingMode = scaling
         switch activeEngine {
+        case .mpv: mpvEngine.setScalingMode(scaling)
         case .ksplayer: ksEngine.setScalingMode(scaling)
         case .fsplayer, .automatic: fsEngine.setScalingMode(scaling)
         case .avplayer: avEngine.setScalingMode(scaling)
@@ -189,6 +203,7 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func setMuted(_ muted: Bool) {
         switch activeEngine {
+        case .mpv: mpvEngine.setMuted(muted)
         case .ksplayer: ksEngine.setMuted(muted)
         case .fsplayer, .automatic: fsEngine.setMuted(muted)
         case .avplayer: avEngine.setMuted(muted)
@@ -197,6 +212,8 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func selectAudioTrack(_ trackID: Int32) {
         switch activeEngine {
+        case .mpv:
+            mpvEngine.selectAudio(trackID)
         case .ksplayer:
             ksEngine.selectAudioTrack(id: trackID)
         case .fsplayer, .automatic:
@@ -208,6 +225,8 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func selectSubtitleTrack(_ trackID: Int32) {
         switch activeEngine {
+        case .mpv:
+            mpvEngine.selectSubtitle(trackID)
         case .ksplayer:
             ksEngine.selectSubtitleTrack(id: trackID)
         case .fsplayer, .automatic:
@@ -219,6 +238,8 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func disableEmbeddedSubtitle() {
         switch activeEngine {
+        case .mpv:
+            mpvEngine.selectSubtitle(nil)
         case .ksplayer:
             ksEngine.disableEmbeddedSubtitle()
         case .fsplayer, .automatic:
@@ -235,6 +256,7 @@ public final class PlaybackCoordinator: ObservableObject {
     }
 
     public func applySubtitleStyle(_ style: SubtitleStyleConfig) {
+        if activeEngine == .mpv { mpvEngine.subtitleStyle(style) }
         if activeEngine == .fsplayer {
             fsEngine.applySubtitleStyle(style)
         }
@@ -244,6 +266,10 @@ public final class PlaybackCoordinator: ObservableObject {
     public func switchDecoder(hardware: Bool) -> Bool {
         currentOptions.hardwareDecode = hardware
         switch activeEngine {
+        case .mpv:
+            mpvEngine.switchDecoder(hardware: hardware)
+            isHardwareDecode = hardware
+            return true
         case .ksplayer:
             let ok = ksEngine.switchDecoder(hardware: hardware)
             if ok {
@@ -267,6 +293,9 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func refreshTechStats() {
         switch activeEngine {
+        case .mpv:
+            techStats = mpvEngine.stats
+            isHardwareDecode = techStats.isHardwareDecode
         case .ksplayer:
             techStats = ksEngine.captureTechStats()
         case .fsplayer, .automatic:
@@ -282,15 +311,47 @@ public final class PlaybackCoordinator: ObservableObject {
         ksEngine.shutdown()
         fsEngine.shutdown()
         avEngine.shutdown()
+        mpvEngine.shutdown()
         current = nil
         isPlaying = false
         isBuffering = false
         DisplayModeCoordinator.shared.reset()
     }
 
-    // MARK: - 内部回调与三引擎路由
+    // MARK: - 内部回调与四引擎路由
 
     private func wireCallbacks() {
+        mpvEngine.onClock = { [weak self] in
+            guard let self, self.activeEngine == .mpv else { return }
+            let mpv = self.mpvEngine
+            self.currentTime = mpv.currentTime
+            if mpv.duration > 0 { self.duration = mpv.duration }
+            if self.isPlaying != mpv.isPlaying { self.isPlaying = mpv.isPlaying }
+            if self.isBuffering != mpv.isBuffering { self.isBuffering = mpv.isBuffering }
+        }
+        mpvEngine.onTracks = { [weak self] audio, subs in
+            guard let self, self.activeEngine == .mpv else { return }
+            self.audioTracks = audio
+            self.embeddedSubtitleTracks = subs
+        }
+        mpvEngine.onOpened = { [weak self] version in
+            guard let self, self.activeEngine == .mpv else { return }
+            self.statusText = version
+            self.onPreparedForSmokeTest?()
+        }
+        mpvEngine.onVideo = { [weak self] in
+            guard let self, self.activeEngine == .mpv else { return }
+            self.isBuffering = false
+            self.onFirstFrameForSmokeTest?()
+        }
+        mpvEngine.onEnd = { [weak self] in
+            guard let self, self.activeEngine == .mpv else { return }
+            self.onPlaybackFinished?()
+        }
+        mpvEngine.onFailure = { [weak self] reason in
+            guard let self, self.activeEngine == .mpv else { return }
+            self.fallbackFromMPV(reason)
+        }
         ksEngine.onStateChange = { [weak self] text in
             guard let self, self.activeEngine == .ksplayer else { return }
             self.statusText = text
@@ -413,6 +474,34 @@ public final class PlaybackCoordinator: ObservableObject {
         avEngine.onError = { [weak self] msg in
             self?.lastError = msg
         }
+    }
+
+    private func startMPV(url: String, startAt: Double, options: EngineLoadOptions) {
+        ksEngine.shutdown()
+        fsEngine.shutdown()
+        avEngine.shutdown()
+        current = mpvEngine
+        activeEngine = .mpv
+        isPlaying = true
+        isBuffering = true
+        do {
+            try mpvEngine.load(url: url, startAt: startAt, options: options)
+            layerRevision = 30_000 + mpvEngine.layerRevision
+            techStats = mpvEngine.stats
+        } catch {
+            fallbackFromMPV(error.localizedDescription)
+        }
+    }
+
+    private func fallbackFromMPV(_ reason: String) {
+        seekEpoch &+= 1
+        let position = max(0, currentTime)
+        mpvEngine.shutdown()
+        fallbackNotice = reason + "，本次改用 FSPlayer"
+        audioTracks = []
+        embeddedSubtitleTracks = []
+        isBuffering = false
+        startFS(url: currentURL, startAt: position, options: currentOptions, allowFallback: false)
     }
 
     private func startKS(url: String, startAt: TimeInterval, options: EngineLoadOptions, allowFallback: Bool) {

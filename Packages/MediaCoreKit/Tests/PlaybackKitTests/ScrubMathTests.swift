@@ -116,3 +116,14 @@ struct LivePreviewTests {
         #expect(LivePreviewPolicy.reverseSample(times: pts, target: 2.29, displayed: 2.4, rate: 64) == nil)
     }
 }
+
+@Test("MPV compressed read-ahead is capped independently of the original-file LRU")
+func mpvBudget() {
+    let mib = 1024 * 1024
+    let standard = MPVBufferBudget(cacheBytes: 96 * mib)
+    #expect(standard.forwardBytes == 32 * mib)
+    #expect(standard.reverseBytes == 8 * mib)
+    #expect(MPVBufferBudget(cacheBytes: 0).forwardBytes == 8 * mib)
+    #expect(MPVBufferBudget(cacheBytes: Int.max).forwardBytes == 48 * mib)
+    #expect(MPVBufferBudget(cacheBytes: Int.max).reverseBytes == 12 * mib)
+}

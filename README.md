@@ -1,6 +1,14 @@
 # CineDeckTV
 
-Apple TV 4K（tvOS 17+）局域网直连影音播放器，真机自动模式优先 KSPlayer，保留 FSPlayer 与系统 AVPlayer。
+Apple TV 4K（tvOS 17+）局域网直连影音播放器，真机自动模式优先 KSPlayer，提供 MPV、FSPlayer 与系统 AVPlayer。
+
+## 0.7.0 · 可选 MPV
+
+「设置 → 播放与解码 → 播放内核 → MPV」或播放栏「播放设置 → MPV」。默认自动模式不变。MPV 直接调用 kingslay/FFmpegKit 9.0.2 的 libmpv，使用本地原片代理，不向播放器传入 NAS 凭据。设备端通过 gpu-next / MoltenVK 输出至 CAMetalLayer，硬解优先 VideoToolbox；不支持时可以软件解码，加载失败回退 FSPlayer。切换内核沿用进度；外部字幕用应用字幕层。快进快退预览与主播放内核解耦，不需要预转码。
+
+以默认 96 MiB 代理缓存为例，MPV 的压缩包缓存额外设置 32 MiB 前向、8 MiB 回看上限，不使用磁盘缓存。统计中的软硬解状态来自 hwdec-current。实际码率与 Wi-Fi 抖动决定可用的预读时间，不承诺每部片都能硬解。
+
+CI 在正式包检查实际依赖版本、libmpv 嵌入及链接。模拟器测试通过同一原片 HTTP Range 代理，让 libmpv 使用软件解码及空输出，分别向前和向后精确定位；不代表真机 HDR、Metal、硬解及声音输出已测。保留原 FSPlayer、独立预览及截图测试。
 
 ## 0.6.1 · 原片实时预览
 

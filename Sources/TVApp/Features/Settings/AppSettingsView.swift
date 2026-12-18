@@ -28,7 +28,7 @@ public struct AppSettingsView: View {
 
         var subtitle: String {
             switch self {
-            case .playback: return "三引擎、硬解与变速曲线"
+            case .playback: return "四引擎、硬解与变速曲线"
             case .scrubbing: return "短按、长按与 Siri 触控"
             case .appearance: return "悬浮胶囊高亮与画面比例"
             case .storage: return "192 MB 上限与续播策略"
@@ -67,7 +67,7 @@ public struct AppSettingsView: View {
                 Spacer()
                 HStack(spacing: 10) {
                     Circle().fill(TVTokens.Color.emerald).frame(width: 8, height: 8)
-                    Text("CineDeck 影院  ·  0.6.1")
+                    Text("CineDeck 影院  ·  0.7.0")
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }
@@ -156,7 +156,7 @@ public struct AppSettingsView: View {
     private var categoryDetailContent: some View {
         switch selectedCategory {
         case .playback:
-            settingCard(title: "播放内核", subtitle: "默认以 KSPlayer 5.6 (异步硬解 + Metal) 为主力，完整保留 FSPlayer 与 AVPlayer 随时切换") {
+            settingCard(title: "播放内核", subtitle: "默认 KSPlayer，MPV 可单独选择；播放时可保留进度切换。") {
                 gridChoices(
                     items: AppSettings.EnginePreference.allCases.map { ($0, $0.displayName) },
                     columns: 2,

@@ -14,12 +14,13 @@ public struct AppSettings: Codable, Sendable, Equatable {
     }
 
     public enum EnginePreference: String, Codable, Sendable, CaseIterable {
-        case automatic, ksplayer, fsplayer, avplayer
+        case automatic, ksplayer, fsplayer, mpv, avplayer
         public var displayName: String {
             switch self {
             case .automatic: return "自动（KSPlayer 优先）"
             case .ksplayer: return "KSPlayer"
             case .fsplayer: return "FSPlayer"
+            case .mpv: return "MPV"
             case .avplayer: return "AVPlayer"
             }
         }

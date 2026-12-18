@@ -9,7 +9,7 @@ import SubtitleKit
 import AppPreferences
 
 /// 全屏影视播放器视图：
-/// - 三引擎协同（KSPlayer 5.6 主力 + FSPlayer + AVPlayer 完整保留，实时软硬解与内核热切）；
+/// - 四引擎协同（KSPlayer 5.6 主力 + MPV + FSPlayer + AVPlayer 完整保留，实时软硬解与内核热切）；
 /// - 独立 `LiveKeyframeScrubEngine` + 零拷贝 `AVSampleBufferDisplayLayer` 预览帧呈现；
 /// - 进度条与按遥控器确定弹出的设置面板均紧贴底边且严格位于视频画框内，支持 Siri Remote 左右/上下无缝调节全部设置项。
 public struct PlayerScreenView: View {
@@ -478,7 +478,12 @@ public struct PlayerScreenView: View {
 
     private func switchEngineLive(to targetEngine: PlaybackCoordinator.EngineKind) {
         guard let url = lastLoadedURL, !url.isEmpty else { return }
+        if coordinator.currentPreference == targetEngine &&
+            (targetEngine == .automatic || coordinator.activeEngine == targetEngine) { return }
         let resume = max(0, coordinator.currentTime)
+        let wasPaused = !coordinator.isPlaying
+        activeEmbeddedSubID = nil
+        activeAudioTrackID = nil
         var copy = env.settings
         copy.enginePreference = mapPreferenceBack(targetEngine)
         env.update(settings: copy)
@@ -491,6 +496,8 @@ public struct PlayerScreenView: View {
             preference: targetEngine
         )
         coordinator.applySubtitleStyle(subtitleStyle)
+        if wasPaused { coordinator.pause() }
+        if activeExternalLocalURL != nil && targetEngine != .fsplayer { coordinator.disableEmbeddedSubtitle() }
         if targetEngine == .fsplayer, !subtitleStyle.forceCustomStyle, let localURL = activeExternalLocalURL {
             _ = coordinator.loadExternalSubtitle(localFileURL: localURL)
         }
@@ -605,10 +612,25 @@ public struct PlayerScreenView: View {
                     appendSmokeStatus("proxy-ready")
 
                     coordinator.onPreparedForSmokeTest = {
-                        appendSmokeStatus("fs-prepared")
+                        appendSmokeStatus(coordinator.activeEngine == .mpv ? "mpv-prepared " + coordinator.statusText : "fs-prepared")
                     }
                     coordinator.onFirstFrameForSmokeTest = {
                         appendSmokeStatus("first-frame")
+                        #if targetEnvironment(simulator)
+                        if env.smokeTestPlayback != nil && coordinator.activeEngine == .mpv {
+                            Task { @MainActor in
+                                coordinator.pause()
+                                let forward = await coordinator.mpvEngine.seekAndWait(2.4, accurate: true)
+                                let backward = await coordinator.mpvEngine.seekAndWait(0.7, accurate: true)
+                                appendSmokeStatus("mpv-seeks forward=\(forward) backward=\(backward)")
+                                if coordinator.activeEngine == .mpv && abs(forward - 2.4) < 0.18 &&
+                                    abs(backward - 0.7) < 0.18 {
+                                    appendSmokeStatus("mpv-seek-ok")
+                                }
+                                coordinator.play()
+                            }
+                        }
+                        #endif
                         scheduleDelayedScrubWarmup(provider: provider, streamURL: url, itemPath: item.path)
                     }
                     coordinator.onPlaybackFinished = {
@@ -640,7 +662,7 @@ public struct PlayerScreenView: View {
 
             scheduleDelayedScrubWarmup(provider: provider, streamURL: streamURL, itemPath: item.path)
             #if targetEnvironment(simulator)
-            if env.smokeTestPlayback != nil {
+            if env.smokeTestPlayback != nil && coordinator.activeEngine != .mpv {
                 Task { @MainActor in
                     await verifyLivePreview(url: streamURL)
                 }
@@ -1468,6 +1490,7 @@ public struct PlayerScreenView: View {
         case .automatic: return .automatic
         case .ksplayer: return .ksplayer
         case .fsplayer: return .fsplayer
+        case .mpv: return .mpv
         case .avplayer: return .avplayer
         }
     }
@@ -1477,6 +1500,7 @@ public struct PlayerScreenView: View {
         case .automatic: return .automatic
         case .ksplayer: return .ksplayer
         case .fsplayer: return .fsplayer
+        case .mpv: return .mpv
         case .avplayer: return .avplayer
         }
     }
@@ -1581,6 +1605,8 @@ private struct PlaybackContainerView: UIViewRepresentable {
         guard uiView.mountedRevision != revision else { return }
         uiView.mountedRevision = revision
         switch coordinator.activeEngine {
+        case .mpv:
+            coordinator.mpvEngine.mount(into: uiView)
         case .ksplayer:
             coordinator.ksEngine.mount(into: uiView)
         case .fsplayer, .automatic:
