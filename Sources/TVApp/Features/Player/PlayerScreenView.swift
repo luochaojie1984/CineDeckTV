@@ -65,7 +65,6 @@ public struct PlayerScreenView: View {
     @State private var statsPollTask: Task<Void, Never>?
     @State private var historySaveTask: Task<Void, Never>?
 
-    @State private var previewSidecar: String?
     @State private var nextEpisodeEntry: VFSEntry?
     @State private var nextEpisodeCountdown: Int?
     @State private var nextEpisodeTimerTask: Task<Void, Never>?
@@ -549,7 +548,6 @@ public struct PlayerScreenView: View {
         scrubEpoch &+= 1
         isCommittingScrub = false
         scrub.cancelAll()
-        previewSidecar = nil
         nextEpisodeEntry = nil
         currentEntry = item
         errorMessage = nil
@@ -641,6 +639,13 @@ public struct PlayerScreenView: View {
             guard let provider = openedProvider, let streamURL = openedURL, !didDismiss else { return }
 
             scheduleDelayedScrubWarmup(provider: provider, streamURL: streamURL, itemPath: item.path)
+            #if targetEnvironment(simulator)
+            if env.smokeTestPlayback != nil {
+                Task { @MainActor in
+                    await verifyLivePreview(url: streamURL)
+                }
+            }
+            #endif
 
             if effectiveStartAt > 10 {
                 withAnimation { showResumeBanner = true }
@@ -662,17 +667,36 @@ public struct PlayerScreenView: View {
     }
 
     /// 首帧出画后再延迟 2.5s 预热独立硬件关键帧快进引擎，避免起播 T=0 时抢占 SMB 连接。
+    #if targetEnvironment(simulator)
+    // CI exercises the production Range URL and simulator decoder, never a thumbnail fixture.
+    private func verifyLivePreview(url: URL) async {
+        let probe = LiveKeyframeScrubEngine()
+        await probe.prepare(url: url)
+        for (target, reverse) in [(0.3, false), (2.6, false), (1.1, true)] {
+            let start = CACurrentMediaTime()
+            let result = await probe.decodePreviewFrame(at: target, requestedSpeed: 8, backward: reverse)
+            guard case .frame(let frame) = result, abs(frame.actualTime - target) <= 0.11 else {
+                appendSmokeStatus("preview-miss target=\(target)")
+                await probe.close()
+                return
+            }
+            appendSmokeStatus("preview-frame target=\(target) pts=\(frame.actualTime) ms=\(Int(1000 * (CACurrentMediaTime() - start)))")
+        }
+        await probe.close()
+        appendSmokeStatus("preview-original-ok")
+    }
+    #endif
+
     private func scheduleDelayedScrubWarmup(provider: any VFSProvider, streamURL: URL, itemPath: String) {
-        guard !didScheduleScrubWarmup, !didDismiss else { return }
+        guard !didScheduleScrubWarmup, !didDismiss, activeEntry.path == itemPath else { return }
         didScheduleScrubWarmup = true
         let localScrub = scrubEngine
         scrubPrepareTask?.cancel()
-        scrubPrepareTask = Task(priority: .utility) { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
-            if Task.isCancelled { return }
-            guard activeEntry.path == itemPath else { return }
-            let input = previewSidecar ?? itemPath
-            let directReader = try? await provider.openSynchronousScrubReader(path: input)
+        scrubPrepareTask = Task.detached(priority: .userInitiated) {
+            // Separate SMB handle for this movie only. For WebDAV, use its original Range URL.
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            let directReader = try? await provider.openSynchronousScrubReader(path: itemPath)
             if Task.isCancelled {
                 directReader?.closeSync()
                 return
@@ -728,11 +752,6 @@ public struct PlayerScreenView: View {
         let parent = (currentItem.path as NSString).deletingLastPathComponent
         guard let siblings = try? await provider.list(path: parent) else { return }
         guard activeEntry.path == currentItem.path, !didDismiss else { return }
-        if provider.kind == .smb, let sidecar = siblings.first(where: {
-            !$0.isDirectory && $0.path == currentItem.path + ".cdpreview"
-        }), (sidecar.modifiedAt ?? .distantPast) >= (currentItem.modifiedAt ?? .distantPast) {
-            previewSidecar = sidecar.path
-        }
         let videos = siblings.filter { $0.isVideo }
         if let idx = videos.firstIndex(where: { $0.path == currentItem.path }), idx + 1 < videos.count {
             nextEpisodeEntry = videos[idx + 1]
@@ -815,7 +834,10 @@ public struct PlayerScreenView: View {
             guard scrub.isScrubbing, !isCommittingScrub, scrubEpoch == epoch, !Task.isCancelled else {
                 return target
             }
-            guard backward == scrub.movingBackward else { return .nan }
+            guard backward == scrub.movingBackward else {
+                scrubEngine.resetTracking()
+                return .nan
+            }
             switch outcome {
             case .frame(let preview):
                 scrubFramePresenter.present(preview)
@@ -842,13 +864,14 @@ public struct PlayerScreenView: View {
         let epoch = scrubEpoch
         let shouldResume = wasPlayingBeforeScrub
         scrubFramePresenter.stopAcceptingFrames()
+        scrubEngine.cancelPending()
         await streamCache?.setScrubMode(false)
         guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
         proxy?.setScrubMode(false)
         await coordinator.seekAndWait(to: finalTarget, accurate: accurate, resumePlaying: shouldResume)
         guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
         coordinator.setMuted(false)
-        try? await Task.sleep(nanoseconds: 90_000_000)
+        await Task.yield()
         if scrubEpoch == epoch && !scrub.isScrubbing {
             scrubFramePresenter.clear()
             isCommittingScrub = false
@@ -921,7 +944,7 @@ public struct PlayerScreenView: View {
             return
         }
         scrub.commitHold { finalTarget in
-            await exitScrubStateAndSeek(to: finalTarget, accurate: false)
+            await exitScrubStateAndSeek(to: finalTarget, accurate: true)
         }
     }
 
@@ -945,7 +968,7 @@ public struct PlayerScreenView: View {
 
     private func commitActiveScrub() {
         scrub.commit(keepBarBriefly: false) { finalTarget in
-            await exitScrubStateAndSeek(to: finalTarget, accurate: false)
+            await exitScrubStateAndSeek(to: finalTarget, accurate: true)
         }
     }
 
@@ -1136,6 +1159,11 @@ public struct PlayerScreenView: View {
                     Text(speedBadge)
                         .font(.system(size: 24, weight: .heavy, design: .monospaced))
                         .foregroundStyle(barColor)
+                }
+                if showTechStats && !isFastPlaying {
+                    Text("\(scrub.previewFPS) 帧/秒 · \(scrub.previewLatencyMS) ms")
+                        .font(.system(size: 17, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white)
                 }
                 Text(deltaText)
                     .font(.system(size: 19, weight: .semibold, design: .monospaced))

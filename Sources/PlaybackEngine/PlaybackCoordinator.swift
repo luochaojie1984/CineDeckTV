@@ -44,6 +44,7 @@ public final class PlaybackCoordinator: ObservableObject {
     public var onFirstFrameForSmokeTest: (() -> Void)?
 
     private var current: (any PlayerEngine)?
+    private var seekEpoch: UInt64 = 0
     private var generation: UInt64 = 0
     private var currentURL: String = ""
     private var currentFileName: String = ""
@@ -66,6 +67,7 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func load(url: String, fileName: String = "", startAt: TimeInterval, options: EngineLoadOptions, preference: EngineKind = .automatic) {
         generation &+= 1
+        seekEpoch &+= 1
         currentURL = url
         currentFileName = fileName
         currentOptions = options
@@ -105,11 +107,13 @@ public final class PlaybackCoordinator: ObservableObject {
     }
 
     public func play() {
+        seekEpoch &+= 1
         current?.play()
         isPlaying = true
     }
 
     public func pause() {
+        seekEpoch &+= 1
         current?.pause()
         isPlaying = false
     }
@@ -122,24 +126,26 @@ public final class PlaybackCoordinator: ObservableObject {
     /// 异步精准定位并等待主引擎就绪，避免快进松手后清屏黑闪。
     public func seekAndWait(to time: TimeInterval, accurate: Bool = false, resumePlaying: Bool) async {
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
-        switch activeEngine {
+        seekEpoch &+= 1
+        let epoch = seekEpoch
+        let engine = activeEngine
+        switch engine {
         case .ksplayer:
-            await ksEngine.seekAsync(to: clamped, accurate: accurate, autoPlay: resumePlaying)
-            if resumePlaying { ksEngine.play() }
+            // Keep the core paused until we know this is still the newest seek.
+            await ksEngine.seekAsync(to: clamped, accurate: accurate, autoPlay: false)
         case .fsplayer, .automatic:
-            fsEngine.seek(to: clamped, accurate: accurate)
-            if resumePlaying { fsEngine.play() }
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            _ = await fsEngine.seekToKeyframePreview(at: clamped, timeoutMs: 700, accurate: accurate)
         case .avplayer:
-            avEngine.seek(to: clamped, accurate: accurate)
-            if resumePlaying { avEngine.play() }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            _ = await avEngine.seekToKeyframePreview(at: clamped, accurate: accurate)
         }
+        guard epoch == seekEpoch, engine == activeEngine else { return }
+        if resumePlaying { current?.play() } else { current?.pause() }
         currentTime = clamped
         isPlaying = resumePlaying
     }
 
     public func seekToKeyframePreview(at time: TimeInterval) async -> TimeInterval {
+        let epoch = seekEpoch
         let actual: TimeInterval
         switch activeEngine {
         case .ksplayer:
@@ -149,6 +155,7 @@ public final class PlaybackCoordinator: ObservableObject {
         case .avplayer:
             actual = await avEngine.seekToKeyframePreview(at: time)
         }
+        guard epoch == seekEpoch, !Task.isCancelled else { return currentTime }
         currentTime = actual
         return actual
     }
@@ -271,6 +278,7 @@ public final class PlaybackCoordinator: ObservableObject {
 
     public func shutdown() {
         generation &+= 1
+        seekEpoch &+= 1
         ksEngine.shutdown()
         fsEngine.shutdown()
         avEngine.shutdown()

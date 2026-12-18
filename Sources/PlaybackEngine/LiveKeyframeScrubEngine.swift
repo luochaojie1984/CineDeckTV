@@ -6,6 +6,7 @@ import CoreMedia
 import AVFoundation
 import os
 import NetworkVFS
+import PlaybackKit
 
 #if canImport(KSPlayer) && !targetEnvironment(simulator)
 @preconcurrency import KSPlayer
@@ -39,9 +40,7 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
     private var openMoovData: Data?
     private let openWindowBytes: Int = 2 * 1024 * 1024
 
-    private let microWindowBytes: Int = 512 * 1024
-    private var microStart: Int64 = -1
-    private var microData: Data = Data()
+    private var previewBytes = LiveRangeWindow()
 
     private static let averrorEOF: Int32 = -541478725
 
@@ -70,8 +69,8 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
         let target: Int64
         switch base {
         case 0: target = offset
-        case 1: target = cursor + offset
-        case 2: target = totalSize + offset
+        case 1: guard offset <= Int64.max - cursor else { return -1 }; target = cursor + offset
+        case 2: guard offset <= Int64.max - totalSize else { return -1 }; target = totalSize + offset
         default: return -1
         }
         guard target >= 0 else { return -1 }
@@ -115,7 +114,7 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
 
         var off: Int64 = 0
         for _ in 0..<16 {
-            guard off + 8 <= totalSize else { break }
+            guard off <= totalSize - 8 else { break }
             let hdrLen = Int(min(16, totalSize - off))
             guard let hdr = readHeaderByteRangeLocked(offset: off, length: hdrLen), hdr.count >= 8 else { break }
             let (rawSize, boxType) = hdr.withUnsafeBytes { raw -> (UInt32, UInt32) in
@@ -135,7 +134,7 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
             } else if boxSize == 0 {
                 boxSize = totalSize - off
             }
-            guard boxSize >= 8 else { break }
+            guard boxSize >= 8, boxSize <= totalSize - off else { break }
 
             if boxType == 0x6D6F6F76 { // "moov"
                 let maxMoovBytes: Int64 = 24 * 1024 * 1024
@@ -221,21 +220,17 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
             }
         }
 
-        if microStart >= 0,
-           cursor >= microStart,
-           (cursor + Int64(want)) <= (microStart + Int64(microData.count)) {
-            Self.copySlice(from: microData, localStart: Int(cursor - microStart), count: want, into: buf)
-            cursor += Int64(want)
-            return Int32(want)
+        if let hit = previewBytes.lookup(offset: cursor, count: want, partial: true) {
+            Self.copySlice(from: hit, localStart: 0, count: hit.count, into: buf)
+            cursor += Int64(hit.count)
+            return Int32(hit.count)
         }
-
-        let windowSize = isOpenPhase ? openWindowBytes : microWindowBytes
-        let fetchLen = Int(min(Int64(max(want, windowSize)), totalSize - cursor))
+        let fetchLen = previewBytes.fetchLength(offset: cursor, want: want, size: totalSize,
+                                                base: isOpenPhase ? openWindowBytes : 256 * 1024)
         guard let fetched = try? reader.readSync(offset: cursor, length: fetchLen), !fetched.isEmpty else {
             return Self.averrorEOF
         }
-        microStart = cursor
-        microData = fetched
+        previewBytes.store(fetched, at: cursor)
         let n = min(want, fetched.count)
         Self.copySlice(from: fetched, localStart: 0, count: n, into: buf)
         cursor += Int64(n)
@@ -255,8 +250,7 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
         headCache = nil
         tailCache = nil
         tailCacheStart = -1
-        microStart = -1
-        microData = Data()
+        previewBytes.reset()
         lock.unlock()
         reader.closeSync()
     }
@@ -287,6 +281,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
     private var lastRenderedPTS: Int64 = Int64.min
     private var lastRenderedTime: TimeInterval = -.infinity
     private var lastRequestedTarget: TimeInterval = -.infinity
+    // Only compact images generated while walking a reverse GOP. Never retain a pool of 4K surfaces.
+    private var reverseFrames: [(pts: Double, image: CGImage)] = []
     private var demuxerIsContinuous: Bool = false
     private var demuxerCursorTime: TimeInterval = -.infinity
 
@@ -320,9 +316,14 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
     private let readiness = OSAllocatedUnfairLock<Bool>(initialState: false)
     public var isReady: Bool { readiness.withLock { $0 } }
 
-    public func resetTracking() {
+    public func cancelPending() {
         latestGeneration.withLock { $0 &+= 1 }
+    }
+
+    public func resetTracking() {
+        cancelPending()
         workQueue.async { [self] in
+            reverseFrames.removeAll(keepingCapacity: true)
             lastRenderedPTS = Int64.min
             lastRenderedTime = -.infinity
             lastRequestedTarget = -.infinity
@@ -466,6 +467,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
 
     private func teardownOnQueue() {
         readiness.withLock { $0 = false }
+        reverseFrames.removeAll()
         decoder?.shutdown()
         decoder = nil
         formatContext?.close()
@@ -505,17 +507,25 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         var frame: VideoVTBFrame?
         let preferSequential = !usingSoftwareFallback && requestedSpeed <= 10.0
 
+        if movingBackward, let i = LivePreviewPolicy.reverseSample(
+            times: reverseFrames.map { $0.pts }, target: targetTime, displayed: lastRenderedTime, rate: requestedSpeed
+        ) {
+            let sample = reverseFrames[i]
+            lastRenderedTime = sample.pts
+            lastRenderedPTS = Int64.min
+            demuxerIsContinuous = false
+            return .frame(ScrubPreviewFrame(cgImage: sample.image, actualTime: sample.pts))
+        }
+
         if movingForward {
             if demuxerIsContinuous, lastRenderedTime.isFinite, targetTime <= demuxerCursorTime + 0.02 {
                 return .unchanged(actualTime: lastRenderedTime)
             }
 
             let priorCursor = demuxerCursorTime
-            if preferSequential,
-               demuxerIsContinuous,
-               priorCursor.isFinite,
-               targetTime > priorCursor,
-               (targetTime - priorCursor) <= 4.0 {
+            if demuxerIsContinuous,
+               LivePreviewPolicy.sequential(gap: targetTime - priorCursor, rate: requestedSpeed,
+                                             hardware: !usingSoftwareFallback) {
                 if let stepped = stepForwardWithoutSeek(
                     ctx: ctx,
                     vTrack: vTrack,
@@ -601,35 +611,28 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                 generation: generation
             )
 
-            if let f1 = primary,
-               lastRenderedTime.isFinite,
-               lastRenderedTime > 0.5,
-               currentGeneration() == generation,
-               !isClosed {
-                let t1 = frameSeconds(f1, vTrack: vTrack, fallback: targetTime)
-                let stuckOnSameGOP = (f1.timestamp != Int64.min && f1.timestamp == lastRenderedPTS)
-                    || (t1 >= lastRenderedTime - 0.05)
-                if stuckOnSameGOP && (lastRenderedTime - targetTime) >= 0.8 {
-                    if let earlier1 = seekAndDecodeSingleFrame(
-                        ctx: ctx,
-                        vTrack: vTrack,
-                        seekTime: max(0, lastRenderedTime - 1.2),
-                        flags: 1,
-                        generation: generation
-                    ) {
-                        let e1Time = frameSeconds(earlier1, vTrack: vTrack, fallback: targetTime)
-                        if (earlier1.timestamp != lastRenderedPTS && e1Time < lastRenderedTime - 0.05) || lastRenderedTime <= 3.0 {
-                            primary = earlier1
-                        } else if let earlier2 = seekAndDecodeSingleFrame(
-                            ctx: ctx,
-                            vTrack: vTrack,
-                            seekTime: max(0, min(targetTime, lastRenderedTime - 1.2) - max(0.5, requestedSpeed * 0.08)),
-                            flags: 1,
-                            generation: generation
-                        ) {
-                            primary = earlier2
-                        }
+            if let key = primary, currentGeneration() == generation, !isClosed {
+                let keyTime = frameSeconds(key, vTrack: vTrack, fallback: targetTime)
+                // FFmpeg seeks to an earlier random access point. Walk it forward once and
+                // keep sparse, small images for the next reverse ticks. Never decode a GOP
+                // backwards, never scan the library, and skip this cost for high gears.
+                if requestedSpeed <= 12, !usingSoftwareFallback, targetTime - keyTime > 0.09,
+                   let stepped = stepForwardWithoutSeek(
+                       ctx: ctx, vTrack: vTrack, targetTime: targetTime, generation: generation,
+                       maxVideoFrames: 64, timeBudget: 0.055, collectReverse: true
+                   ) {
+                    let pts = frameSeconds(stepped, vTrack: vTrack, fallback: targetTime)
+                    if pts > keyTime && (!lastRenderedTime.isFinite || pts < lastRenderedTime - 0.01) {
+                        primary = stepped
                     }
+                } else if lastRenderedTime.isFinite, keyTime >= lastRenderedTime - 0.01,
+                          lastRenderedTime - targetTime >= 0.35 {
+                    // One bounded retry, relative to this request rather than a fixed GOP length.
+                    primary = seekAndDecodeSingleFrame(
+                        ctx: ctx, vTrack: vTrack,
+                        seekTime: max(0, targetTime - min(1, max(0.1, requestedSpeed / 60))),
+                        flags: 1, generation: generation
+                    ) ?? key
                 }
             }
 
@@ -653,11 +656,11 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
             return .unchanged(actualTime: actualTime)
         }
         if movingForward, lastRenderedTime.isFinite, actualTime < lastRenderedTime - 0.05 {
-            demuxerCursorTime = lastRenderedTime
+            demuxerIsContinuous = false
             return .unchanged(actualTime: lastRenderedTime)
         }
         if movingBackward, lastRenderedTime.isFinite, actualTime > lastRenderedTime + 0.05 {
-            demuxerCursorTime = lastRenderedTime
+            demuxerIsContinuous = false
             return .unchanged(actualTime: lastRenderedTime)
         }
 
@@ -728,7 +731,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         targetTime: TimeInterval,
         generation: UInt64,
         maxVideoFrames: Int,
-        timeBudget: TimeInterval = 0.05
+        timeBudget: TimeInterval = 0.05,
+        collectReverse: Bool = false
     ) -> VideoVTBFrame? {
         guard decoder != nil else { return nil }
 
@@ -737,9 +741,10 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         var consecutiveErrors = 0
         var bestFrame: VideoVTBFrame?
         var bestTime: TimeInterval = -.infinity
+        var previousSample = -Double.infinity
 
-        let deadline = CFAbsoluteTimeGetCurrent() + timeBudget
-        while totalPackets < 260 && videoFramesDecoded < maxVideoFrames && CFAbsoluteTimeGetCurrent() < deadline {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeBudget
+        while totalPackets < 260 && videoFramesDecoded < maxVideoFrames && ProcessInfo.processInfo.systemUptime < deadline {
             if currentGeneration() != generation || isClosed { return nil }
             guard let packet = ctx.read() else { break }
             totalPackets += 1
@@ -753,6 +758,16 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
             if let decoded = decodeVideoPacket(corePkt, vTrack: vTrack, consecutiveErrors: &consecutiveErrors) {
                 videoFramesDecoded += 1
                 let sec = frameSeconds(decoded, vTrack: vTrack, fallback: targetTime)
+                if collectReverse && sec < targetTime - 0.04 && targetTime - sec <= 2.4 &&
+                    sec >= previousSample + 0.12 && currentGeneration() == generation {
+                    previousSample = sec
+                    if !reverseFrames.contains(where: { abs($0.pts - sec) < 0.06 }),
+                       let image = renderPreviewCGImage(from: decoded, rotation: vTrack.rotation),
+                       image.bytesPerRow * image.height <= 1_500_000 {
+                        if reverseFrames.count == 10 { reverseFrames.removeFirst() }
+                        reverseFrames.append((sec, image))
+                    }
+                }
                 if !bestTime.isFinite || sec >= bestTime {
                     bestFrame = decoded
                     bestTime = sec
@@ -773,7 +788,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         flags: Int32,
         generation: UInt64
     ) -> VideoVTBFrame? {
-        guard let activeDecoder = decoder else { return nil }
+        guard currentGeneration() == generation, !isClosed, let activeDecoder = decoder else { return nil }
 
         let seekResult = ctx.performSeek(time: max(0, seekTime), flags: flags, streamIndex: vTrack.trackID)
         if seekResult < 0 {
@@ -870,7 +885,12 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         boxLock.withLock { $0 != nil }
     }
 
-    public func resetTracking() {}
+    public func cancelPending() {
+        let box = boxLock.withLock { $0 }
+        box?.generator.cancelAllCGImageGeneration()
+    }
+
+    public func resetTracking() { cancelPending() }
 
     public func prepare(url: URL, directReader: (any SynchronousRandomAccessReader)? = nil) async {
         directReader?.closeSync()
@@ -878,8 +898,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 960, height: 540)
-        gen.requestedTimeToleranceBefore = .positiveInfinity
-        gen.requestedTimeToleranceAfter = .positiveInfinity
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.08, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.08, preferredTimescale: 600)
         let box = GeneratorBox(gen)
         boxLock.withLock { $0 = box }
     }

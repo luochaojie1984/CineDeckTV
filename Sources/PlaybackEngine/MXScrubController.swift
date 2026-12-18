@@ -36,6 +36,8 @@ public final class MXScrubController: ObservableObject {
     @Published public private(set) var actualVisualSpeed: Double = 0
     @Published public private(set) var requestedSpeed: Double = 0
 
+    public private(set) var previewFPS = 0
+    public private(set) var previewLatencyMS = 0
     private var anchorTime: TimeInterval = 0
     private var currentDuration: TimeInterval = 0
     private var pressStartWallTime: CFTimeInterval = 0
@@ -351,6 +353,8 @@ public final class MXScrubController: ObservableObject {
         displayedFrameTime = anchorTime
         currentDuration = max(0, duration)
         pacer = PreviewPacer()
+        previewFPS = 0
+        previewLatencyMS = 0
         lastDecodedRequestTarget = -.infinity
         actualVisualSpeed = 0
         requestedSpeed = 0
@@ -381,6 +385,7 @@ public final class MXScrubController: ObservableObject {
         let desired = pacer.advance(from: targetTime, displayed: displayedFrameTime, rate: speed,
                                     elapsed: dt, forward: dirSign > 0, duration: currentDuration)
         if desired != targetTime { targetTime = desired }
+        if abs(desired - displayedFrameTime) < 0.001 && hasRenderedFrameInSession { return }
         pendingPreviewTarget = desired
     }
 
@@ -395,6 +400,7 @@ public final class MXScrubController: ObservableObject {
         guard let oldest = speedSamples.first, speedSamples.count >= 2 else { return }
         let dtWall = now - oldest.wall
         guard dtWall >= 0.08 else { return }
+        previewFPS = Int((Double(speedSamples.count - 1) / dtWall).rounded())
         let instantSpeed = abs(actualTime - oldest.media) / dtWall
         guard instantSpeed.isFinite else { return }
         let bounded = min(max(0, instantSpeed), max(4.0, requestedSpeed * 2.2))
@@ -432,7 +438,9 @@ public final class MXScrubController: ObservableObject {
                 self.lastAttempt = start
                 let actual = await handler(target)
                 guard !Task.isCancelled, self.isScrubbing, self.sessionEpoch == epoch else { break }
-                self.pacer.observe(CACurrentMediaTime() - start)
+                let latency = CACurrentMediaTime() - start
+                self.pacer.observe(latency)
+                self.previewLatencyMS = Int((latency * 1000).rounded())
                 guard actual.isFinite, direction == self.currentDirectionSign else { continue }
                 let pts = self.clampTime(actual, duration: self.currentDuration)
                 if self.hasRenderedFrameInSession && abs(pts - self.displayedFrameTime) < 0.001 { continue }

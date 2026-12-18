@@ -17,7 +17,7 @@ public struct ReadAheadCacheConfig: Sendable {
     /// 头尾保护下限：4 MB。
     public var minProtectedEdgeBytes: Int = 4 * 1024 * 1024
     /// 快进模式单次微缓存：384 KB（单次 SMB 请求命中 98% I 帧且不挤压常规缓存）。
-    public var scrubBypassChunkSize: Int = 384 * 1024
+    public var scrubBypassChunkSize: Int = 256 * 1024
     /// 顺序播放向前预读块数（单队列顺序预读 2 块 = 4 MB，避免阻塞串行 SMB2 readQueue）。
     public var readAheadChunkCount: Int = 2
     /// 大跨度随机跳判定阈值（触发立即取消旧预读任务）。
@@ -31,7 +31,7 @@ public struct ReadAheadCacheConfig: Sendable {
     }
 }
 
-/// 2 MB 固定分块 + 头尾 moov 钉住 + LRU 淘汰 + 单槽 512 KB 快进微缓存 + 并发多块顺序预读。
+/// 2 MB 固定分块 + 头尾 moov 钉住 + LRU 淘汰 + 多窗口自适应 快进微缓存 + 并发多块顺序预读。
 public actor ReadAheadStreamCache {
     public struct Statistics: Sendable, Equatable {
         public var hits: Int = 0
@@ -53,9 +53,9 @@ public actor ReadAheadStreamCache {
     private var pinnedHeadChunks: Set<Int64> = []
     private var pinnedTailChunks: Set<Int64> = []
 
-    /// 快进模式专用单槽 512 KB 微缓存（与 2 MB 主缓存字典物理隔离）。
-    private var scrubMicroStart: Int64 = -1
-    private var scrubMicroData = Data()
+    /// 快进模式专用多窗口自适应 微缓存（与 2 MB 主缓存字典物理隔离）。
+    private var previewBytes = LiveRangeWindow()
+    private var previewEpoch: UInt64 = 0
 
     /// 单队列顺序预读与 in-flight 去重（确保前台紧急读取永远优先于后台预读）。
     private var inFlightLoads: [Int64: Task<Data, Error>] = [:]
@@ -74,7 +74,7 @@ public actor ReadAheadStreamCache {
     public var isScrubMode: Bool { scrubMode }
     public var contentSize: Int64 { totalSize }
 
-    /// 进入/退出快进绕行：绕行时启用单槽 512 KB 微缓存并立即取消后台预读，绝不破坏主缓存索引。
+    /// 进入/退出快进绕行：绕行时启用多窗口自适应 微缓存并立即取消后台预读，绝不破坏主缓存索引。
     public func setScrubMode(_ enabled: Bool) {
         guard scrubMode != enabled else { return }
         scrubMode = enabled
@@ -83,8 +83,8 @@ public actor ReadAheadStreamCache {
             // Keep the bounded LRU warm for reverse and resume; scrub misses use a separate window.
             lastSequentialEnd = -1
         } else {
-            scrubMicroStart = -1
-            scrubMicroData.removeAll(keepingCapacity: false)
+            previewEpoch &+= 1
+            previewBytes.reset()
         }
     }
 
@@ -188,8 +188,8 @@ public actor ReadAheadStreamCache {
         inFlightLoads.removeAll()
         chunks.removeAll()
         lastUse.removeAll()
-        scrubMicroStart = -1
-        scrubMicroData.removeAll(keepingCapacity: false)
+        previewEpoch &+= 1
+        previewBytes.reset()
         recalcCachedBytes()
     }
 
@@ -216,29 +216,22 @@ public actor ReadAheadStreamCache {
             return out
         }
 
-        if scrubMicroStart >= 0,
-           offset >= scrubMicroStart,
-           offset + Int64(length) <= scrubMicroStart + Int64(scrubMicroData.count) {
+        if let hit = previewBytes.lookup(offset: offset, count: length) {
             statistics.hits += 1
-            let localStart = Int(offset - scrubMicroStart)
-            let base = scrubMicroData.startIndex
-            return Data(scrubMicroData[(base + localStart)..<(base + localStart + length)])
+            return Data(hit)
         }
-
+        let epoch = previewEpoch
+        let fetchLen = previewBytes.fetchLength(offset: offset, want: length, size: totalSize,
+                                                base: config.scrubBypassChunkSize)
         statistics.misses += 1
-        let fetchLen = min(
-            max(length, config.scrubBypassChunkSize),
-            Int(max(0, totalSize - offset))
-        )
+        try Task.checkCancellation()
         let data = try await source.read(offset: offset, length: fetchLen)
         statistics.bytesFetched += data.count
-        let owned = Data(data)
-        if scrubMode && owned.count <= max(length, config.scrubBypassChunkSize) {
-            scrubMicroStart = offset
-            scrubMicroData = owned
+        try Task.checkCancellation()
+        if scrubMode && epoch == previewEpoch && data.count <= fetchLen {
+            previewBytes.store(data, at: offset)
         }
-        let sliceLen = min(length, owned.count)
-        return Data(owned.prefix(sliceLen))
+        return Data(data.prefix(length))
     }
 
     private func obtainMainChunk(_ index: Int64) async throws -> Data {

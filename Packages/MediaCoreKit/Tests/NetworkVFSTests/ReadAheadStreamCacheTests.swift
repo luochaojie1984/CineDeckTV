@@ -149,3 +149,58 @@ struct ShuttleIOTests {
         #expect(stats.cachedBytes <= 1024)
     }
 }
+
+@Suite("Live source ranges")
+struct LiveRangeTests {
+    @Test("Large sequential reads ramp up, random misses shrink and do not cross EOF")
+    func adaptiveReads() {
+        var ring = LiveRangeWindow()
+        let size: Int64 = 40 * 1024 * 1024
+        var offset: Int64 = 0
+        for kib in [256, 512, 1024, 2048, 2048, 2048, 2048, 2048] {
+            let n = ring.fetchLength(offset: offset, want: 65536, size: size)
+            #expect(n == kib * 1024)
+            ring.store(Data(repeating: 1, count: n), at: offset)
+            offset += Int64(n)
+            #expect(ring.residentBytes <= 8 * 1024 * 1024)
+        }
+        #expect(ring.fetchLength(offset: 0, want: 65536, size: size) == 262144)
+        #expect(ring.fetchLength(offset: size - 7, want: 65536, size: size) == 7)
+        #expect(ring.fetchLength(offset: size, want: 1, size: size) == 0)
+        #expect(ring.lookup(offset: 0, count: 1) == nil)
+    }
+
+    @Test("Reverse hits, LRU, nonzero indices and partial AVIO boundary")
+    func reverseRead() {
+        var ring = LiveRangeWindow(limit: 16)
+        let bytes = Data((0..<32).map { UInt8($0) })
+        ring.store(bytes[8..<16], at: 120)
+        ring.store(bytes[16..<24], at: 500)
+        #expect(ring.lookup(offset: 126, count: 5) == nil)
+        #expect(ring.lookup(offset: 126, count: 5, partial: true) == Data([14,15]))
+        ring.store(bytes[24..<32], at: 900)
+        #expect(ring.lookup(offset: 500, count: 4) == nil)
+        #expect(ring.lookup(offset: 120, count: 4) == Data([8,9,10,11]))
+        ring.reset()
+        #expect(ring.residentBytes == 0)
+        #expect(ring.lookup(offset: 120, count: 4) == nil)
+    }
+
+    @Test("A-B-A scrub needs two upstream reads, not three; closing drops the ring")
+    func proxyReplay() async throws {
+        var config = ReadAheadCacheConfig()
+        config.scrubBypassChunkSize = 16384
+        let source = MemorySource(size: 100000)
+        let cache = ReadAheadStreamCache(source: source, config: config)
+        await cache.setScrubMode(true)
+        for offset in [5000, 70000, 5000] {
+            let data = try await cache.read(offset: Int64(offset), length: 4096)
+            #expect(data == source.readSync(offset: offset, length: 4096))
+        }
+        #expect(source.readCount == 2)
+        await cache.setScrubMode(false)
+        await cache.setScrubMode(true)
+        _ = try await cache.read(offset: 5000, length: 4096)
+        #expect(source.readCount == 3)
+    }
+}

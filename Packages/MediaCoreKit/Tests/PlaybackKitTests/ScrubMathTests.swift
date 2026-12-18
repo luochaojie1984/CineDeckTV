@@ -96,3 +96,23 @@ struct PreviewPacerTests {
         #expect(p.advance(from: 59.9, displayed: 59.9, rate: 10, elapsed: 0.05, forward: true, duration: 60) == 60)
     }
 }
+
+@Suite("Live preview decisions")
+struct LivePreviewTests {
+    @Test("Locality, not the label on the speed badge, determines whether to flush the hardware decoder")
+    func sequence() {
+        #expect(LivePreviewPolicy.sequential(gap: 0.25, rate: 16, hardware: true))
+        #expect(!LivePreviewPolicy.sequential(gap: 2, rate: 16, hardware: true))
+        #expect(!LivePreviewPolicy.sequential(gap: -0.2, rate: 4, hardware: true))
+        #expect(!LivePreviewPolicy.sequential(gap: 0.3, rate: 8, hardware: false))
+    }
+
+    @Test("Only close, earlier presentation timestamps may satisfy reverse")
+    func reverse() {
+        let pts = [2.0, 2.14, 2.30, 2.46, 2.63]
+        #expect(LivePreviewPolicy.reverseSample(times: pts, target: 2.29, displayed: 2.46, rate: 6) == 2)
+        #expect(LivePreviewPolicy.reverseSample(times: pts, target: 1, displayed: 2.46, rate: 6) == nil)
+        #expect(LivePreviewPolicy.reverseSample(times: pts, target: 2.3, displayed: 2.3, rate: 6) == nil)
+        #expect(LivePreviewPolicy.reverseSample(times: pts, target: 2.29, displayed: 2.4, rate: 64) == nil)
+    }
+}

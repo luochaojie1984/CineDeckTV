@@ -67,7 +67,7 @@ public struct AppSettingsView: View {
                 Spacer()
                 HStack(spacing: 10) {
                     Circle().fill(TVTokens.Color.emerald).frame(width: 8, height: 8)
-                    Text("CineDeck 影院  ·  0.6.0")
+                    Text("CineDeck 影院  ·  0.6.1")
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }

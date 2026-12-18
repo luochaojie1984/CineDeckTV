@@ -111,3 +111,21 @@ public struct PreviewPacer: Sendable {
         return min(max(0, next), max(0, duration))
     }
 }
+
+/// Source-time policy. A decoder needs predicted frames only near its current cursor;
+/// across a large gap it is cheaper to seek to an independent packet.
+public enum LivePreviewPolicy {
+    public static func sequential(gap: Double, rate: Double, hardware: Bool) -> Bool {
+        guard hardware, gap.isFinite, gap > 0 else { return false }
+        return gap <= (rate <= 10 ? 1.5 : 0.38)
+    }
+
+    public static func reverseSample(times: [Double], target: Double, displayed: Double,
+                                     rate: Double) -> Int? {
+        guard target.isFinite, displayed.isFinite, target < displayed, rate <= 12 else { return nil }
+        let tolerance = min(0.24, max(0.085, rate / 45))
+        return times.indices.filter {
+            times[$0] < displayed - 0.01 && abs(times[$0] - target) <= tolerance
+        }.min { abs(times[$0] - target) < abs(times[$1] - target) }
+    }
+}

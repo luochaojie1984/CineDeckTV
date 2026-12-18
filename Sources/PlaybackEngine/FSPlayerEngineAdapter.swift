@@ -4,7 +4,7 @@ import CoreGraphics
 import SubtitleKit
 @preconcurrency import FSPlayer
 
-/// 主播放内核（FSPlayer 1.1.3 / FFmpeg 7.1 + VideoToolbox + Metal + libass）。
+/// 播放内核（FSPlayer 1.1.5 / FFmpeg + VideoToolbox + Metal + libass）。
 @MainActor
 public final class FSPlayerEngineAdapter: PlayerEngine {
     public private(set) var layerRevision = 0
@@ -98,10 +98,10 @@ public final class FSPlayerEngineAdapter: PlayerEngine {
     }
 
     /// 单飞关键帧预览跳转：发送快速帧 seek 后等待首帧渲染通知（带 260ms 防卡死超时保护），返回真实渲染时刻。
-    public func seekToKeyframePreview(at time: TimeInterval, timeoutMs: UInt64 = 260) async -> TimeInterval {
+    public func seekToKeyframePreview(at time: TimeInterval, timeoutMs: UInt64 = 260, accurate: Bool = false) async -> TimeInterval {
         guard let player else { return time }
         completeSeekPreview()
-        player.enableAccurateSeek(false)
+        player.enableAccurateSeek(accurate)
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
         player.currentPlaybackTime = clamped
 
@@ -109,6 +109,7 @@ public final class FSPlayerEngineAdapter: PlayerEngine {
             self.seekPreviewContinuation = continuation
             self.seekPreviewTimeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: timeoutMs * 1_000_000)
+                guard !Task.isCancelled else { return }
                 self?.completeSeekPreview()
             }
         }

@@ -79,28 +79,45 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.6.0" and str(build_ver) == "14", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.6.1" and str(build_ver) == "15", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
           otool -L "$APP/CineDeckTV" | grep -q "AVKit.framework/AVKit" || { echo "::error::AVKit.framework not linked in CineDeckTV binary!"; exit 1; }
           ls -la "$APP/Frameworks"
+      - name: Verify actual engine pins and record SDK
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          pins = {}
+          for lock in pathlib.Path("CineDeckTV.xcodeproj").rglob("Package.resolved"):
+              for pin in json.loads(lock.read_text())["pins"]:
+                  pins[pin["identity"].lower()] = pin["state"]
+          versions = {k: pins[k] for k in ("ksplayer", "fsplayer-spm")}
+          assert versions["ksplayer"]["version"] == "5.6.2"
+          assert versions["fsplayer-spm"]["version"] == "1.1.5"
+          versions["tvOS SDK"] = subprocess.check_output(["xcrun", "--sdk", "appletvos", "--show-sdk-version"], text=True).strip()
+          versions["AVPlayer"] = "AVFoundation (on-device tvOS)"
+          pathlib.Path("engines.json").write_text(json.dumps(versions, indent=2))
+          print(versions)
+          PY
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.6.0-IPA
+          name: CineDeckTV-Scraper-Dual-v0.6.1-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.6.1-Unsigned.ipa.sha256
+            engines.json
           retention-days: 30
 
   preview-tvos-screenshots:
@@ -245,6 +262,10 @@ jobs:
           echo "Launched PID: $PID"
 
           sleep 6
+          for attempt in {1..12}; do
+            if grep -q 'preview-original-ok' "$SMOKE_STATUS" 2>/dev/null; then break; fi
+            sleep 1
+          done
           xcrun simctl io "$UDID" screenshot "screenshots/smoke-playback.png"
           ls -lh "screenshots/smoke-playback.png"
           test -s "screenshots/smoke-playback.png"
@@ -274,6 +295,8 @@ jobs:
             exit 1
           fi
 
+          grep -q "preview-original-ok" "$SMOKE_STATUS" || { echo "::error::Original source seek probe failed"; exit 1; }
+          grep "preview-frame" "$SMOKE_STATUS" > screenshots/live-preview.txt
           grep -q "fs-prepared" "$SMOKE_STATUS" || { echo "::error::FSPlayer did not reach fs-prepared!"; exit 1; }
           if grep -q "^[0-9.]* error:" "$SMOKE_STATUS"; then
             echo "::error::Smoke test recorded playback error!"
@@ -285,5 +308,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CineDeckTV-tvOS27-UI-Previews
-          path: screenshots/*.png
+          path: |
+            screenshots/*.png
+            screenshots/live-preview.txt
           retention-days: 30
