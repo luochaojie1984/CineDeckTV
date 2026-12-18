@@ -36,10 +36,7 @@ struct RootView: View {
         switch selectedTab {
         case .home:
             return false // 首页按返回可正常退出到 Apple TV 桌面
-        case .browser:
-            // 子目录由 NavigationStack 自动出栈，只有在共享盘根目录按返回才回到首页
-            return browserNavPath.isEmpty
-        case .history, .sources, .settings:
+        case .browser, .history, .sources, .settings:
             return true
         }
     }
@@ -119,7 +116,11 @@ struct RootView: View {
             }
             .tabViewStyle(.automatic)
             .onExitCommand(perform: shouldInterceptRootMenuBack ? {
-                withAnimation(TVTokens.Motion.focus) { selectedTab = .home }
+                if selectedTab == .browser, !browserNavPath.isEmpty {
+                    browserNavPath.removeLast()
+                } else {
+                    withAnimation(TVTokens.Motion.focus) { selectedTab = .home }
+                }
             } : nil)
         }
         .fullScreenCover(item: $playingTarget) { target in

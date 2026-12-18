@@ -57,6 +57,9 @@ public struct DriveBrowserView: View {
                     onOpenSourcesManager: onOpenSourcesManager
                 )
                 .toolbar(.hidden, for: .navigationBar)
+                .onExitCommand {
+                    if navPath.last == targetPath { navPath.removeLast() }
+                }
             }
         }
         .onAppear {

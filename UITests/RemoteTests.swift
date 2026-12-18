@@ -92,6 +92,10 @@ final class RemoteTests: XCTestCase {
         let deadline = Date().addingTimeInterval(3)
         while surface.exists && !surface.hasFocus && Date() < deadline { Thread.sleep(forTimeInterval: 0.15) }
         XCTAssertTrue(surface.hasFocus, "Focus did not return to the video")
+        remote.press(.right)
+        XCTAssertEqual(surface.value as? String, "step.right")
+        remote.press(.left, forDuration: 0.8)
+        XCTAssertEqual(surface.value as? String, "hold.left.end")
         remote.press(.select)
         check(app, "hud.playPause", focused: true)
         remote.press(.menu)
