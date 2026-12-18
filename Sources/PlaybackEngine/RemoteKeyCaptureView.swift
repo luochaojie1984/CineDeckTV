@@ -96,6 +96,9 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
 
         public override func loadView() {
             captureView.backgroundColor = .clear
+            captureView.accessibilityIdentifier = "player.surface"
+            captureView.accessibilityLabel = "播放画面，按确定显示控制栏"
+            captureView.isAccessibilityElement = captureView.captureActive
             self.view = captureView
         }
 
@@ -121,6 +124,7 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
             let changed = (captureView.captureActive != enabled)
             captureView.captureActive = enabled
             captureView.isUserInteractionEnabled = enabled
+            captureView.isAccessibilityElement = enabled
             panGesture?.isEnabled = enabled && touchpadEnabled
 
             if !enabled {
@@ -137,11 +141,18 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
 
         private func requestFocusIfEnabled() {
             guard captureView.captureActive else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.captureView.captureActive else { return }
-                self.captureView.becomeFirstResponder()
-                self.setNeedsFocusUpdate()
-                self.updateFocusIfNeeded()
+            // A disappearing focused HUD may still own focus during its transition.
+            // Request the surface explicitly rather than updating an unfocused child VC.
+            for delay in [0.0, 0.36] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.captureView.captureActive,
+                          self.captureView.window != nil else { return }
+                    if !self.captureView.isFocused, let system = UIFocusSystem(for: self.captureView) {
+                        system.requestFocusUpdate(to: self.captureView)
+                        system.updateFocusIfNeeded()
+                    }
+                    if !self.captureView.isFirstResponder { self.captureView.becomeFirstResponder() }
+                }
             }
         }
 

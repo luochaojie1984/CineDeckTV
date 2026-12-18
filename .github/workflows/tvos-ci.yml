@@ -335,7 +335,8 @@ jobs:
           xcodebuild test -project CineDeckTV.xcodeproj -scheme RemoteCheck \
             -destination "platform=tvOS Simulator,id=$UDID" -parallel-testing-enabled NO \
             -configuration Debug SYMROOT="$(pwd)/sim-build" 2>&1 | tee remote-log.txt || {
-              grep -Ei 'error:|failed |Testing failed|Failure' remote-log.txt | tail -14 | cut -c1-400 | while IFS= read -r problem; do echo "::error::$problem"; done
+              grep -E 'BOUNDS |Test Case |Executed .* tests|error:' remote-log.txt > screenshots/remote.txt || true
+              grep -Ei 'error:|Testing failed|Test Case .*failed' remote-log.txt | head -20 | cut -c1-540 | while IFS= read -r problem; do echo "::error::$problem"; done
               exit 1
             }
           grep -E 'BOUNDS |Test Case .*passed|Executed .* tests' remote-log.txt > screenshots/remote.txt

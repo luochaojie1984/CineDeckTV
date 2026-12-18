@@ -87,6 +87,11 @@ final class RemoteTests: XCTestCase {
         remote.press(.menu)
         let hud = app.descendants(matching: .any).matching(identifier: "hud.subtitles").firstMatch
         XCTAssertTrue(hud.waitForNonExistence(timeout: 3), "Back must hide the transport")
+        let surface = app.descendants(matching: .any).matching(identifier: "player.surface").firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 4), "Missing playback input surface")
+        let deadline = Date().addingTimeInterval(3)
+        while surface.exists && !surface.hasFocus && Date() < deadline { Thread.sleep(forTimeInterval: 0.15) }
+        XCTAssertTrue(surface.hasFocus, "Focus did not return to the video")
         remote.press(.select)
         check(app, "hud.playPause", focused: true)
         remote.press(.menu)

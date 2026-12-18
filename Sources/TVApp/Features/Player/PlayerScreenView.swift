@@ -155,55 +155,55 @@ public struct PlayerScreenView: View {
                 )
             }
 
-            if !previewOpenHUD || !showHUD {
-                RemoteKeyCaptureView(
-                    isCaptureEnabled: isRemoteCaptureActive,
-                    enableTouchpadScrub: !previewOpenHUD && env.settings.enableTouchpadScrub,
-                    onShortPress: { forward in if !previewOpenHUD { handleShortPress(forward: forward) } },
-                    onLongPressBegan: { forward in if !previewOpenHUD { startScrub(forward: forward) } },
-                    onLongPressEnded: { endScrub() },
-                    onTouchpadPanBegan: {
-                        touchpadAccumulatedSeconds = 0
-                        beginTouchpadScrub()
-                    },
-                    onTouchpadPanChanged: { dx, vel in
-                        handleTouchpadPanChanged(deltaPoints: dx, velocityPointsPerSec: vel)
-                    },
-                    onTouchpadPanEnded: {
-                        touchpadAccumulatedSeconds = 0
-                        endTouchpadScrub()
-                    },
-                    onMenu: nil,
-                    onPlayPause: {
-                        if isFastPlaying {
-                            endScrub()
-                        } else if scrub.isScrubbing {
-                            commitActiveScrub()
-                        } else {
-                            togglePlayPause()
-                            bumpHUD()
-                        }
-                    },
-                    onSelect: {
-                        if isFastPlaying {
-                            endScrub()
-                        } else if scrub.isScrubbing {
-                            commitActiveScrub()
-                        } else {
-                            openHUDFromSelect()
-                        }
-                    },
-                    onShowHUD: {
-                        if isFastPlaying { endScrub() }
-                        if scrub.isScrubbing {
-                            commitActiveScrub()
-                        }
+            // Keep the same focus environment when returning from the dock.
+            RemoteKeyCaptureView(
+                isCaptureEnabled: isRemoteCaptureActive,
+                enableTouchpadScrub: !previewOpenHUD && env.settings.enableTouchpadScrub,
+                onShortPress: { forward in if !previewOpenHUD { handleShortPress(forward: forward) } },
+                onLongPressBegan: { forward in if !previewOpenHUD { startScrub(forward: forward) } },
+                onLongPressEnded: { endScrub() },
+                onTouchpadPanBegan: {
+                    touchpadAccumulatedSeconds = 0
+                    beginTouchpadScrub()
+                },
+                onTouchpadPanChanged: { dx, vel in
+                    handleTouchpadPanChanged(deltaPoints: dx, velocityPointsPerSec: vel)
+                },
+                onTouchpadPanEnded: {
+                    touchpadAccumulatedSeconds = 0
+                    endTouchpadScrub()
+                },
+                onMenu: nil,
+                onPlayPause: {
+                    if isFastPlaying {
+                        endScrub()
+                    } else if scrub.isScrubbing {
+                        commitActiveScrub()
+                    } else {
+                        togglePlayPause()
                         bumpHUD()
                     }
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(isRemoteCaptureActive)
-            }
+                },
+                onSelect: {
+                    if isFastPlaying {
+                        endScrub()
+                    } else if scrub.isScrubbing {
+                        commitActiveScrub()
+                    } else {
+                        openHUDFromSelect()
+                    }
+                },
+                onShowHUD: {
+                    if isFastPlaying { endScrub() }
+                    if scrub.isScrubbing {
+                        commitActiveScrub()
+                    }
+                    bumpHUD()
+                }
+            )
+            .ignoresSafeArea()
+            .allowsHitTesting(isRemoteCaptureActive)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if coordinator.isBuffering && !scrub.isScrubbing && !previewOpenHUD {
                 VStack(spacing: 14) {
