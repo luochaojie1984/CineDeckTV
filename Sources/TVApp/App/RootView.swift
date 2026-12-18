@@ -118,14 +118,9 @@ struct RootView: View {
                     .tag(MainTab.settings)
             }
             .tabViewStyle(.automatic)
-            .background(
-                TVMenuBackOverlay(isEnabled: shouldInterceptRootMenuBack) {
-                    withAnimation(TVTokens.Motion.focus) {
-                        selectedTab = .home
-                    }
-                }
-                .allowsHitTesting(false)
-            )
+            .onExitCommand(perform: shouldInterceptRootMenuBack ? {
+                withAnimation(TVTokens.Motion.focus) { selectedTab = .home }
+            } : nil)
         }
         .fullScreenCover(item: $playingTarget) { target in
             PlayerScreenView(
@@ -143,8 +138,8 @@ struct RootView: View {
             applyPreviewScenarioIfNeeded()
         }
         .onChange(of: env.sources) { _, updated in
-            if let current = selectedSource, !updated.contains(where: { $0.id == current.id }) {
-                selectedSource = updated.first
+            if let current = selectedSource {
+                selectedSource = updated.first(where: { $0.id == current.id }) ?? updated.first
             } else if selectedSource == nil {
                 selectedSource = updated.first
             }
@@ -189,6 +184,8 @@ struct RootView: View {
         guard let scenario = env.previewScenario else { return }
         didApplyPreviewScenario = true
         switch scenario {
+        case .history:
+            selectedTab = .history
         case .home:
             selectedTab = .home
         case .browserGrid, .browserList, .browserScraped:

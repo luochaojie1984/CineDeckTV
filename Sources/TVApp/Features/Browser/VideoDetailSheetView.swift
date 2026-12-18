@@ -54,8 +54,6 @@ public struct VideoDetailSheetView: View {
 
     public var body: some View {
         ZStack {
-            backdropLayer
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     topHeroContent
@@ -68,9 +66,11 @@ public struct VideoDetailSheetView: View {
                 .padding(.vertical, 44)
             }
         }
+        .background { backdropLayer.clipped().ignoresSafeArea() }
         .onExitCommand { dismiss() }
+        .onPlayPauseCommand { onPlay(selectedVideo) }
+        .onAppear { isPlayFocused = true }
         .task(id: selectedVideo.path) {
-            isPlayFocused = true
             extraStills = await loader.loadExtraStills(
                 dirPath: match?.extraFanartDirPath,
                 source: source,
@@ -153,6 +153,35 @@ public struct VideoDetailSheetView: View {
                     .font(.system(size: 38, weight: .bold))
                     .lineLimit(3)
 
+                // 操作按钮栏
+                AdaptiveGlassContainer(spacing: 16) {
+                    HStack(spacing: 16) {
+                        Button {
+                            onPlay(selectedVideo)
+                        } label: {
+                            Label("立即播放", systemImage: "play.fill")
+                                .font(.system(size: 22, weight: .bold))
+                                .padding(.horizontal, 34)
+                                .padding(.vertical, 15)
+                        }
+                        .tvAdaptiveGlassButtonStyle(prominent: true)
+                        .tint(TVTokens.Color.accent)
+                        .focused($isPlayFocused)
+                        .accessibilityIdentifier("detail.play")
+
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label("返回目录", systemImage: "chevron.left")
+                                .font(.system(size: 20, weight: .semibold))
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 15)
+                        }
+                        .tvAdaptiveGlassButtonStyle()
+                    }
+                }
+                .focusSection()
+
                 if let orig = metadata?.originalTitle, orig != metadata?.title {
                     Text(orig)
                         .font(.system(size: 20, weight: .medium))
@@ -209,6 +238,7 @@ public struct VideoDetailSheetView: View {
 
                 if let plot = metadata?.plot, !plot.isEmpty {
                     Text(plot)
+                        .focusable()
                         .font(.system(size: 20, weight: .regular))
                         .foregroundStyle(.white.opacity(0.88))
                         .lineSpacing(5)
@@ -260,41 +290,14 @@ public struct VideoDetailSheetView: View {
                                     ))
                                 }
                             }
-                            .padding(.vertical, 2)
+                            .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
                         }
                     }
                     .focusSection()
                 }
 
-                // 操作按钮栏
-                AdaptiveGlassContainer(spacing: 16) {
-                    HStack(spacing: 16) {
-                        Button {
-                            let target = selectedVideo
-                            dismiss()
-                            onPlay(target)
-                        } label: {
-                            Label("立即播放", systemImage: "play.fill")
-                                .font(.system(size: 22, weight: .bold))
-                                .padding(.horizontal, 34)
-                                .padding(.vertical, 15)
-                        }
-                        .tvAdaptiveGlassButtonStyle(prominent: true)
-                        .tint(TVTokens.Color.accent)
-                        .focused($isPlayFocused)
 
-                        Button {
-                            dismiss()
-                        } label: {
-                            Label("返回目录", systemImage: "chevron.left")
-                                .font(.system(size: 20, weight: .semibold))
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 15)
-                        }
-                        .tvAdaptiveGlassButtonStyle()
-                    }
-                }
-                .focusSection()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -326,6 +329,7 @@ public struct VideoDetailSheetView: View {
 
     private func detailPill(_ text: String, tint: Color, solid: Bool) -> some View {
         Text(text)
+            .lineLimit(1)
             .font(.system(size: 16, weight: .bold))
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
@@ -338,7 +342,7 @@ public struct VideoDetailSheetView: View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .foregroundStyle(tint)
-            Text(text)
+            Text(text).lineLimit(1)
         }
     }
 }
@@ -352,15 +356,18 @@ private struct FlowTagWrap: View {
             HStack(spacing: 8) {
                 ForEach(items, id: \.self) { item in
                     Text(item)
+                        .lineLimit(1)
                         .font(.system(size: 17, weight: .semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)
                         .background(tint.opacity(0.16), in: Capsule())
                         .overlay(Capsule().strokeBorder(tint.opacity(0.38), lineWidth: 1))
                         .foregroundStyle(.white.opacity(0.94))
+                        .focusable()
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
         }
     }
 }

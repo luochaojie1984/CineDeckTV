@@ -95,6 +95,10 @@ public struct PlayerScreenView: View {
     private var activeEntry: VFSEntry { currentEntry ?? entry }
 
     /// 仅在纯观影态激活底层遥控器按键捕获；HUD / 底部设置面板弹出时完全移出视图树，杜绝焦点劫持！
+    private var hasBlockingOverlay: Bool {
+        errorMessage != nil || nextEpisodeCountdown != nil
+    }
+
     private var isRemoteCaptureActive: Bool {
         !showHUD && activeDrawer == nil && nextEpisodeCountdown == nil && !previewOpenHUD && errorMessage == nil
     }
@@ -108,7 +112,9 @@ public struct PlayerScreenView: View {
     }
 
     private var subtitleVirtualBottomFloor: CGFloat {
-        guard showHUD || activeDrawer != nil || previewOpenHUD else { return 0 }
+        guard showHUD && !hasBlockingOverlay else {
+            return (scrub.isShowingBar || isFastPlaying) ? 140 : 0
+        }
         if bottomDockHeight > 0 { return bottomDockHeight }
         return (activeDrawer != nil || previewOpenHUD) ? 518 : 172
     }
@@ -169,7 +175,9 @@ public struct PlayerScreenView: View {
                     },
                     onMenu: nil,
                     onPlayPause: {
-                        if scrub.isScrubbing {
+                        if isFastPlaying {
+                            endScrub()
+                        } else if scrub.isScrubbing {
                             commitActiveScrub()
                         } else {
                             togglePlayPause()
@@ -177,13 +185,16 @@ public struct PlayerScreenView: View {
                         }
                     },
                     onSelect: {
-                        if scrub.isScrubbing {
+                        if isFastPlaying {
+                            endScrub()
+                        } else if scrub.isScrubbing {
                             commitActiveScrub()
                         } else {
                             openHUDFromSelect()
                         }
                     },
                     onShowHUD: {
+                        if isFastPlaying { endScrub() }
                         if scrub.isScrubbing {
                             commitActiveScrub()
                         }
@@ -248,7 +259,7 @@ public struct PlayerScreenView: View {
             }
 
             // 播放控制栏 + 贴底设置面板：贴紧 1080p 真实底边且实时测量占用高度作为字幕虚拟底边
-            if showHUD || previewOpenHUD {
+            if showHUD && !hasBlockingOverlay {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     VStack(spacing: 12) {
@@ -312,10 +323,12 @@ public struct PlayerScreenView: View {
                         }
 
                         floatingTransportHUD
+                            .disabled(activeDrawer != nil)
+                            .accessibilityHidden(activeDrawer != nil)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     .padding(.horizontal, 40)
-                    .padding(.bottom, 18)
+                    .padding(.bottom, 72)
                     .background(
                         GeometryReader { geo in
                             Color.clear.preference(key: BottomDockHeightPreferenceKey.self, value: geo.size.height)
@@ -325,7 +338,7 @@ public struct PlayerScreenView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
             }
 
-            if let countdown = nextEpisodeCountdown, let next = nextEpisodeEntry {
+            if errorMessage == nil, let countdown = nextEpisodeCountdown, let next = nextEpisodeEntry {
                 autoNextOverlay(next: next, countdown: countdown)
             }
 
@@ -362,7 +375,7 @@ public struct PlayerScreenView: View {
             handlePlayerMenuBack()
         }
         .onPlayPauseCommand {
-            guard !previewOpenHUD, !isRemoteCaptureActive else { return }
+            guard !previewOpenHUD, !isRemoteCaptureActive, !hasBlockingOverlay else { return }
             if scrub.isScrubbing {
                 commitActiveScrub()
             } else {
@@ -405,6 +418,18 @@ public struct PlayerScreenView: View {
                     }
                 }
             }
+        }
+        .onChange(of: errorMessage) { _, error in
+                guard error != nil else { return }
+            nextEpisodeTimerTask?.cancel()
+            nextEpisodeCountdown = nil
+            if isFastPlaying { endScrub() }
+            if scrub.isScrubbing {
+                scrubEpoch &+= 1
+                scrub.cancelAll()
+                scrubFramePresenter.clear()
+            }
+            hideTransport()
         }
         .onChange(of: coordinator.lastError) { _, newError in
             if let newError, !didDismiss {
@@ -788,6 +813,8 @@ public struct PlayerScreenView: View {
             dismissPlayer()
             return
         }
+        if isFastPlaying { endScrub() }
+        hideTransport()
         nextEpisodeCountdown = 3
         nextEpisodeTimerTask?.cancel()
         nextEpisodeTimerTask = Task { @MainActor in
@@ -965,6 +992,7 @@ public struct PlayerScreenView: View {
             if !wasPlayingBeforeScrub { coordinator.pause() }
             return
         }
+        guard scrub.isScrubbing else { return }
         scrub.commitHold { finalTarget in
             await exitScrubStateAndSeek(to: finalTarget, accurate: true)
         }
@@ -1086,9 +1114,23 @@ public struct PlayerScreenView: View {
         scheduleHUDAutoHide()
     }
 
+    private func hideTransport() {
+        hudAutoHideTask?.cancel()
+        activeDrawer = nil
+        showHUD = false
+        hudFocus = nil
+    }
+
     private func handlePlayerMenuBack() {
-        if isFastPlaying {
+        guard !didDismiss else { return }
+        if errorMessage != nil {
+            dismissPlayer()
+        } else if nextEpisodeCountdown != nil {
+            nextEpisodeTimerTask?.cancel()
+            nextEpisodeCountdown = nil
+        } else if isFastPlaying {
             endScrub()
+            coordinator.seek(to: fastPlayAnchorTime, accurate: true)
         } else if scrub.isScrubbing {
             let anchor = scrub.originTime
             scrub.cancelAll()
@@ -1099,9 +1141,6 @@ public struct PlayerScreenView: View {
             }
         } else if activeDrawer != nil {
             closeDrawer()
-        } else if nextEpisodeCountdown != nil {
-            nextEpisodeTimerTask?.cancel()
-            nextEpisodeCountdown = nil
         } else if showHUD {
             hudAutoHideTask?.cancel()
             withAnimation(TVTokens.Motion.focus) { showHUD = false }
@@ -1211,7 +1250,7 @@ public struct PlayerScreenView: View {
                 }
                 .frame(width: 510, height: 8)
 
-                Label("取消", systemImage: "chevron.backward.circle")
+                Label("返回键取消", systemImage: "chevron.backward.circle")
                     .font(TVTokens.Typography.tertiary)
                 Text(formatTime(coordinator.duration))
                     .font(.system(size: 19, weight: .medium, design: .monospaced))
@@ -1220,7 +1259,7 @@ public struct PlayerScreenView: View {
             .padding(.horizontal, 26)
             .padding(.vertical, 13)
             .tvGlassSurface(cornerRadius: TVTokens.Radius.capsule, clear: false)
-            .padding(.bottom, 18)
+            .padding(.bottom, 72)
         }
         .ignoresSafeArea(.container, edges: .bottom)
     }
@@ -1243,18 +1282,22 @@ public struct PlayerScreenView: View {
 
     /// 贴底圆润胶囊播放控制栏与进度条：大字号 10-foot 按钮与胶囊圆角，支持遥控器左右键顺畅切换所有按钮。
     private func skipButton(forward: Bool) -> some View {
-        Button {
-            let target = coordinator.currentTime + (forward ? 10 : -10)
+        let seconds = Int(env.settings.shortSeekSeconds)
+        return Button {
+            let target = coordinator.currentTime + (forward ? Double(seconds) : -Double(seconds))
             let end = coordinator.duration > 0 ? max(0, coordinator.duration - 0.5) : max(0, target)
             coordinator.seek(to: min(end, max(0, target)), accurate: true)
             scheduleHUDAutoHide()
         } label: {
-            Image(systemName: forward ? "goforward.10" : "gobackward.10")
-                .font(.system(size: 27, weight: .semibold))
-                .frame(width: 62, height: 50)
+            HStack(spacing: 4) {
+                Image(systemName: forward ? "goforward" : "gobackward")
+                Text("\(seconds)s").monospacedDigit()
+            }
+            .font(.system(size: 19, weight: .semibold))
+            .frame(width: 86, height: 50)
         }
         .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, cornerRadius: 999))
-        .accessibilityLabel(forward ? "快进十秒" : "快退十秒")
+        .accessibilityLabel(forward ? "快进\(seconds)秒" : "快退\(seconds)秒")
         .focused($hudFocus, equals: forward ? .skipAhead : .skipBack)
     }
 
@@ -1271,6 +1314,7 @@ public struct PlayerScreenView: View {
 
                 Text(previewOpenHUD ? "01:08:40 / 02:49:00" : "\(formatTime(coordinator.currentTime)) / \(formatTime(coordinator.duration))")
                     .font(.system(size: 23, weight: .bold, design: .monospaced))
+                    .lineLimit(1).layoutPriority(1)
                     .foregroundStyle(TVTokens.Color.secondaryText)
             }
 
@@ -1295,6 +1339,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
                 .focused($hudFocus, equals: .playPause)
+                .accessibilityIdentifier("hud.playPause")
                 skipButton(forward: true)
 
                 Button {
@@ -1318,6 +1363,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: activeDrawer == .decodeAndEngine, accentTint: TVTokens.Color.accent, cornerRadius: 999))
                 .focused($hudFocus, equals: .decodeAndEngine)
+                .accessibilityIdentifier("hud.decodeAndEngine")
 
                 Button {
                     hudAutoHideTask?.cancel()
@@ -1340,6 +1386,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: activeDrawer == .subtitles, accentTint: TVTokens.Color.amber, cornerRadius: 999))
                 .focused($hudFocus, equals: .subtitles)
+                .accessibilityIdentifier("hud.subtitles")
 
                 Button {
                     hudAutoHideTask?.cancel()
@@ -1362,6 +1409,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: activeDrawer == .audio, accentTint: TVTokens.Color.violet, cornerRadius: 999))
                 .focused($hudFocus, equals: .audio)
+                .accessibilityIdentifier("hud.audio")
 
                 Button {
                     showTechStats.toggle()
@@ -1375,6 +1423,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: showTechStats, accentTint: TVTokens.Color.emerald, cornerRadius: 999))
                 .focused($hudFocus, equals: .stats)
+                .accessibilityIdentifier("hud.stats")
 
                 Spacer(minLength: 10)
 
@@ -1396,6 +1445,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.coral, cornerRadius: 999))
                 .focused($hudFocus, equals: .exit)
+                .accessibilityIdentifier("hud.exit")
             }
             .focusSection()
         }
@@ -1455,6 +1505,8 @@ public struct PlayerScreenView: View {
             Text(message)
                 .font(TVTokens.Typography.sectionTitle)
                 .multilineTextAlignment(.center)
+                .lineLimit(7)
+                .truncationMode(.middle)
                 .frame(maxWidth: 760)
             HStack(spacing: 20) {
                 Button {

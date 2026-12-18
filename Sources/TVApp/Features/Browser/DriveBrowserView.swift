@@ -114,6 +114,9 @@ private struct DriveDirectoryPage: View {
     @State private var errorMessage: String?
     @StateObject private var metadataLoader = DirectoryMetadataLoader()
     @State private var selectedDetailVideo: VFSEntry?
+    @State private var queuedPlayback: (MediaSourceConfig, VFSEntry)?
+    @State private var directoryRequest = UUID()
+    @State private var displayedSource: MediaSourceConfig?
 
     /// 严格仅展示「文件夹」与「可播放视频」，自动隐藏字幕文件与不支持播放的杂项文件。
     @State private var visibleEntries: [VFSEntry] = []
@@ -163,8 +166,11 @@ private struct DriveDirectoryPage: View {
         currentPath == "/" || currentPath.isEmpty
     }
 
-    private var pathSegments: [String] {
-        currentPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+    private var breadcrumb: String {
+        let root = source?.sharePath ?? ""
+        let components = currentPath.split(separator: "/").map(String.init)
+        return ([root.isEmpty ? "/" : root] + (components.isEmpty ? ["共享目录"] : components))
+            .joined(separator: "  ›  ")
     }
 
     var body: some View {
@@ -202,7 +208,7 @@ private struct DriveDirectoryPage: View {
         .padding(.horizontal, TVTokens.Spacing.browserHorizontal)
         .padding(.top, 20)
         .padding(.bottom, 24)
-        .task(id: "\(source?.id.uuidString ?? "none")::\(currentPath)") {
+        .task(id: DirectoryIdentity(source: source, path: currentPath)) {
             await loadDirectory()
         }
         .task(id: metadataLoadTrigger) {
@@ -215,7 +221,13 @@ private struct DriveDirectoryPage: View {
         .onDisappear {
             metadataLoader.cancelInFlight()
         }
-        .fullScreenCover(item: $selectedDetailVideo) { videoEntry in
+        .fullScreenCover(item: $selectedDetailVideo, onDismiss: {
+            guard let (owner, item) = queuedPlayback else { return }
+            queuedPlayback = nil
+            guard owner == source else { return }
+            metadataLoader.cancelInFlight()
+            onPlay(owner, item)
+        }) { videoEntry in
             if let source {
                 VideoDetailSheetView(
                     source: source,
@@ -223,8 +235,8 @@ private struct DriveDirectoryPage: View {
                     siblingVersions: siblingVersions(for: videoEntry),
                     loader: metadataLoader,
                     onPlay: { chosenVideo in
-                        metadataLoader.cancelInFlight()
-                        onPlay(source, chosenVideo)
+                        queuedPlayback = (source, chosenVideo)
+                        selectedDetailVideo = nil
                     }
                 )
                 .environmentObject(env)
@@ -261,6 +273,7 @@ private struct DriveDirectoryPage: View {
                             .lineLimit(1)
                         if !visibleEntries.isEmpty {
                             Text("\(directoryCount) 目录 · \(videoCount) 视频")
+                                .lineLimit(1)
                                 .font(.system(size: 16, weight: .bold))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 4)
@@ -273,24 +286,11 @@ private struct DriveDirectoryPage: View {
                         Image(systemName: "folder.fill")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(TVTokens.Color.accent)
-                        Text(source?.sharePath.isEmpty == false ? source!.sharePath : "/")
-                            .font(.system(size: 17, weight: .bold, design: .monospaced))
-                            .foregroundStyle(TVTokens.Color.accent)
-                        if pathSegments.isEmpty {
-                            Text("· 共享目录")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(TVTokens.Color.secondaryText)
-                        } else {
-                            ForEach(Array(pathSegments.enumerated()), id: \.offset) { _, seg in
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(TVTokens.Color.tertiaryText)
-                                Text(seg)
-                                    .font(.system(size: 17, weight: .medium))
-                                    .foregroundStyle(TVTokens.Color.secondaryText)
-                                    .lineLimit(1)
-                            }
-                        }
+                        Text(breadcrumb)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(TVTokens.Color.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
             }
@@ -309,6 +309,7 @@ private struct DriveDirectoryPage: View {
                     }
                 } label: {
                     Label(order.rawValue, systemImage: "arrow.up.arrow.down")
+                        .lineLimit(1)
                         .font(TVTokens.Typography.button)
                         .padding(.horizontal, 16).padding(.vertical, 12)
                 }
@@ -375,7 +376,9 @@ private struct DriveDirectoryPage: View {
                         .padding(.vertical, 12)
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.accent, cornerRadius: 16))
+                .accessibilityIdentifier("browser.refresh")
             }
+            .layoutPriority(1)
         }
         .padding(.horizontal, 22)
         .padding(.vertical, 14)
@@ -571,6 +574,10 @@ private struct DriveDirectoryPage: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .buttonStyle(TVListRowButtonStyle(accentTint: theme.primary))
+                .onPlayPauseCommand(perform: entry.isVideo ? {
+                    metadataLoader.cancelInFlight()
+                    onPlay(source, entry)
+                } : nil)
             }
         }
         .padding(.horizontal, 12)
@@ -708,6 +715,10 @@ private struct DriveDirectoryPage: View {
                     .frame(height: effectiveMetadataEnabled ? 306 : TVTokens.Size.gridCardHeight)
                 }
                 .buttonStyle(TVCardButtonStyle(focusedScale: 1.0, accentTint: theme.primary))
+                .onPlayPauseCommand(perform: entry.isVideo ? {
+                    metadataLoader.cancelInFlight()
+                    onPlay(source, entry)
+                } : nil)
             }
         }
         .padding(.horizontal, 24)
@@ -816,7 +827,21 @@ private struct DriveDirectoryPage: View {
         return matching.sorted { $0.size > $1.size }
     }
 
+    private struct DirectoryIdentity: Hashable {
+        let source: MediaSourceConfig?
+        let path: String
+    }
+
     private func loadDirectory() async {
+        let request = UUID()
+        directoryRequest = request
+        if displayedSource != source {
+            metadataLoader.clearAndCancel()
+            entries = []
+            updateIndex()
+            displayedSource = source
+        }
+        defer { if directoryRequest == request { isLoading = false } }
         guard let source else {
             entries = []
             updateIndex()
@@ -828,13 +853,13 @@ private struct DriveDirectoryPage: View {
         do {
             let provider = try await env.provider(for: source)
             let loaded = try await provider.list(path: currentPath)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, directoryRequest == request else { return }
             entries = loaded
             updateIndex()
         } catch {
+            guard !Task.isCancelled, directoryRequest == request else { return }
             errorMessage = error.localizedDescription
         }
-        isLoading = false
     }
 
     private func historyRecord(for entry: VFSEntry, source: MediaSourceConfig) -> PlaybackRecord? {

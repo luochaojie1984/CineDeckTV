@@ -74,7 +74,7 @@ public struct PlayerBottomSettingsPanel: View {
     private func defaultFocusTarget(for tab: ActivePlayerDrawer) -> PanelFocusItem {
         switch tab {
         case .decodeAndEngine: return .decodeHardware
-        case .subtitles: return .fontOption(style.fontFamily)
+        case .subtitles: return .subtitleDisable
         case .audio: return .audioFirst
         }
     }
@@ -167,6 +167,7 @@ public struct PlayerBottomSettingsPanel: View {
             }
             .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: accent, cornerRadius: 999))
             .focused($panelFocus, equals: .closeButton)
+            .accessibilityIdentifier("drawer.close")
         }
     }
 
@@ -203,6 +204,7 @@ public struct PlayerBottomSettingsPanel: View {
                             onToggleHardwareDecode(true)
                         }
                         .focused($panelFocus, equals: .decodeHardware)
+                        .accessibilityIdentifier("drawer.decode")
 
                         optionPill("软件解码", selected: !coordinator.isHardwareDecode, tint: TVTokens.Color.amber) {
                             onInteraction()
@@ -233,7 +235,7 @@ public struct PlayerBottomSettingsPanel: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 14)
                 }
             }
             .focusSection()
@@ -267,7 +269,7 @@ public struct PlayerBottomSettingsPanel: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 14)
                 }
             }
             .focusSection()
@@ -292,6 +294,7 @@ public struct PlayerBottomSettingsPanel: View {
                             onDisableSubtitle()
                         }
                         .focused($panelFocus, equals: .subtitleDisable)
+                        .accessibilityIdentifier("drawer.subtitles")
 
                         ForEach(externalSubtitles, id: \.path) { sub in
                             optionPill(
@@ -316,7 +319,7 @@ public struct PlayerBottomSettingsPanel: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 14)
                 }
             }
             .focusSection()
@@ -373,7 +376,7 @@ public struct PlayerBottomSettingsPanel: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 14)
                 }
             }
             .focusSection()
@@ -388,7 +391,7 @@ public struct PlayerBottomSettingsPanel: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 14)
                 }
             }
             .focusSection()
@@ -459,7 +462,7 @@ public struct PlayerBottomSettingsPanel: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, 14)
                 }
             }
             .focusSection()
@@ -497,7 +500,7 @@ public struct PlayerBottomSettingsPanel: View {
                             }
                         }
                         .padding(.vertical, 4)
-                        .padding(.horizontal, 2)
+                        .padding(.horizontal, 14)
                     }
                 }
                 Spacer(minLength: 0)
@@ -539,7 +542,8 @@ public struct PlayerBottomSettingsPanel: View {
             Text(title)
                 .font(.system(size: 19, weight: .semibold))
                 .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
+                .truncationMode(.middle)
+                .frame(maxWidth: 480, alignment: .center)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
         }

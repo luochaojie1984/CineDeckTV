@@ -7,6 +7,7 @@ import PlaybackKit
 /// CI 多界面截图预览参数（仅加载纯净虚构演示数据，绝不包含任何个人 NAS IP / 凭据 / 私有文件名）。
 public enum PreviewScenario: String, Sendable {
     case home = "home"
+    case history = "history"
     case browserGrid = "browser-grid"
     case browserList = "browser-list"
     case browserScraped = "browser-scraped"

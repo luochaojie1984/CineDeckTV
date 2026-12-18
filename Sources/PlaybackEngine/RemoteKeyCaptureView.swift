@@ -124,6 +124,7 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
             panGesture?.isEnabled = enabled && touchpadEnabled
 
             if !enabled {
+                if captureView.isFirstResponder { captureView.resignFirstResponder() }
                 resetPress()
                 if isTouchpadScrubbing {
                     isTouchpadScrubbing = false
@@ -192,7 +193,13 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
                 return
             }
 
-            if isTouchpadScrubbing {
+            // Menu must reach SwiftUI's single exit handler before a pan is committed.
+            // A select/play press already commits the active preview in the player.
+            if presses.contains(where: { $0.type == .menu || $0.type == .select ||
+                $0.type == .playPause || $0.type == .upArrow || $0.type == .downArrow }) {
+                resetPress()
+                isTouchpadScrubbing = false
+            } else if isTouchpadScrubbing {
                 isTouchpadScrubbing = false
                 coordinator?.parent.onTouchpadPanEnded()
             }

@@ -67,7 +67,7 @@ public struct AppSettingsView: View {
                 Spacer()
                 HStack(spacing: 10) {
                     Circle().fill(TVTokens.Color.emerald).frame(width: 8, height: 8)
-                    Text("CineDeck 影院  ·  0.7.0")
+                    Text("CineDeck 影院  ·  0.7.1")
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }
@@ -90,6 +90,7 @@ public struct AppSettingsView: View {
                     .padding(.vertical, 8)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .id(selectedCategory)
                 .animation(TVTokens.Motion.panel, value: selectedCategory)
                 .focusSection()
             }
@@ -133,6 +134,7 @@ public struct AppSettingsView: View {
                     .padding(.vertical, 14)
                 }
                 .buttonStyle(TVListRowButtonStyle(accentTint: category.tint))
+                .accessibilityIdentifier("settings.category")
             }
 
             Spacer(minLength: 12)

@@ -103,6 +103,7 @@ public struct HomeSpotlightView: View {
         }
         .buttonStyle(TVCardButtonStyle(cornerRadius: 38, focusedScale: 1.008))
         .accessibilityLabel("\(action)，\(title)")
+        .accessibilityIdentifier("home.hero")
     }
 
     private var sourcesSection: some View {

@@ -108,6 +108,8 @@ public struct HistoryView: View {
                                 .padding(.vertical, 18)
                             }
                             .buttonStyle(TVListRowButtonStyle(accentTint: theme.primary))
+                        .accessibilityIdentifier("history.resume")
+                        .onPlayPauseCommand { onResumeRecord(record) }
                         }
                     }
                     .padding(.horizontal, 12)

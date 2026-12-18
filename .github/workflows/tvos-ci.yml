@@ -83,7 +83,7 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.7.0" and str(build_ver) == "16", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.7.1" and str(build_ver) == "17", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
@@ -111,20 +111,20 @@ jobs:
           PY
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.7.0-IPA
+          name: CineDeckTV-Scraper-Dual-v0.7.1-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.7.0-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.7.1-Unsigned.ipa.sha256
             engines.json
           retention-days: 30
 
@@ -157,7 +157,7 @@ jobs:
               grep -i 'error:' xcode-log.txt | head -10 | while IFS= read -r problem; do echo "::error::$problem"; done
               exit 1
             }
-      - name: Boot tvOS Simulator and capture 6 screen previews
+      - name: Boot tvOS Simulator and capture 8 screen previews
         run: |
           set -euo pipefail
           UDID=$(python3 -c 'import json,subprocess; d=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","-j"])); ts=[devs for k,devs in sorted(d.get("devices",{}).items(),reverse=True) if "tvOS" in k and devs]; print(next((x["udid"] for x in ts[0] if "Apple TV 4K" in x.get("name","")), ts[0][0]["udid"]))')
@@ -167,7 +167,7 @@ jobs:
           APP="sim-build/Debug-appletvsimulator/CineDeckTV.app"
           xcrun simctl install "$UDID" "$APP"
           mkdir -p screenshots
-          for screen in home browser-grid browser-list browser-scraped sources player-hud settings; do
+          for screen in home history browser-grid browser-list browser-scraped sources player-hud settings; do
             xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
             SIMCTL_CHILD_CINEDECK_PREVIEW_SCREEN="$screen" xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper "--preview-screen=$screen"
             sleep 4
@@ -327,12 +327,29 @@ jobs:
           grep -q 'mpv-seek-ok' "$MPV_STATUS" || { echo "::error::MPV seek test failed: $(tail -5 "$MPV_STATUS" | tr '\n' ' ')"; exit 1; }
           cp "$MPV_STATUS" screenshots/mpv-status.txt
           xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
+      - name: Test remote focus, Back and overscan margins
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for k,v in json.load(sys.stdin)["devices"].items() if "tvOS" in k for d in v if d["state"]=="Booted"))')
+          xcodegen generate --spec ui-tests.yml
+          xcodebuild test -project CineDeckTV.xcodeproj -scheme RemoteCheck \
+            -destination "platform=tvOS Simulator,id=$UDID" -parallel-testing-enabled NO \
+            -configuration Debug SYMROOT="$(pwd)/sim-build" 2>&1 | tee remote-log.txt || {
+              grep -Ei 'error:|failed |Testing failed|Failure' remote-log.txt | tail -14 | cut -c1-400 | while IFS= read -r problem; do echo "::error::$problem"; done
+              exit 1
+            }
+          grep -E 'BOUNDS |Test Case .*passed|Executed .* tests' remote-log.txt > screenshots/remote.txt
+          grep -q 'testRemote.*passed' screenshots/remote.txt
+          grep -q 'testPages.*passed' screenshots/remote.txt
+          cat screenshots/remote.txt
       - name: Upload tvOS 27 Simulator screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: CineDeckTV-tvOS27-UI-Previews
           path: |
             screenshots/*.png
+            screenshots/remote.txt
             screenshots/live-preview.txt
             screenshots/mpv-status.txt
           retention-days: 30

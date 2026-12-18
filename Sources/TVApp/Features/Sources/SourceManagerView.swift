@@ -11,6 +11,7 @@ public struct SourceManagerView: View {
 
     @State private var editingConfig: MediaSourceConfig?
     @State private var isCreatingNew = false
+    @State private var pendingRemoval: MediaSourceConfig?
     @State private var speedTestSource: MediaSourceConfig?
 
     public init(
@@ -49,6 +50,7 @@ public struct SourceManagerView: View {
                         }
                         .tvAdaptiveGlassButtonStyle(prominent: true)
                         .tint(TVTokens.Color.accent)
+                        .accessibilityIdentifier("sources.add")
                     }
                 }
                 .focusSection()
@@ -90,7 +92,20 @@ public struct SourceManagerView: View {
         .onChange(of: isCreatingNew) { _, _ in syncModalFlag() }
         .onChange(of: editingConfig?.id) { _, _ in syncModalFlag() }
         .onChange(of: speedTestSource?.id) { _, _ in syncModalFlag() }
-        .sheet(isPresented: $isCreatingNew) {
+        .onChange(of: pendingRemoval?.id) { _, _ in syncModalFlag() }
+        .confirmationDialog("移除服务器？", isPresented: Binding(
+            get: { pendingRemoval != nil },
+            set: { if !$0 { pendingRemoval = nil } }
+        ), titleVisibility: .visible, presenting: pendingRemoval) { source in
+            Button("移除服务器和已存凭据", role: .destructive) {
+                env.remove(source: source)
+                pendingRemoval = nil
+            }
+            Button("取消", role: .cancel) { pendingRemoval = nil }
+        } message: { source in
+            Text("移除「\(source.name)」不会删除 NAS 上的文件。")
+        }
+        .sheet(isPresented: $isCreatingNew, onDismiss: { prefillHost = nil }) {
             SourceEditorSheet(
                 existing: nil,
                 initialHost: prefillHost,
@@ -183,57 +198,52 @@ public struct SourceManagerView: View {
                     .strokeBorder(.white.opacity(0.10), lineWidth: 1)
             )
 
-            AdaptiveGlassContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    Button {
-                        onOpenSource(src)
-                    } label: {
-                        Label("进入片库", systemImage: "folder.fill")
-                            .font(.system(size: 19, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 11)
-                    }
-                    .tvAdaptiveGlassButtonStyle(prominent: true)
-                    .tint(tint)
-
-                    Button {
-                        speedTestSource = src
-                    } label: {
-                        Label("测速", systemImage: "speedometer")
-                            .font(.system(size: 19, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                    }
-                    .tvAdaptiveGlassButtonStyle()
-
-                    Button {
-                        editingConfig = src
-                    } label: {
-                        Label("编辑", systemImage: "pencil")
-                            .font(.system(size: 19, weight: .semibold))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                    }
-                    .tvAdaptiveGlassButtonStyle()
-
-                    Spacer(minLength: 4)
-
-                    Button(role: .destructive) {
-                        env.remove(source: src)
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 19, weight: .semibold))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 11)
-                    }
-                    .tvAdaptiveGlassButtonStyle()
+            HStack(spacing: 10) {
+                Button {
+                    onOpenSource(src)
+                } label: {
+                    Label("进入片库", systemImage: "folder.fill")
+                        .font(.system(size: 19, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
                 }
+                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: tint, cornerRadius: 16))
+
+                Button {
+                    speedTestSource = src
+                } label: {
+                    Label("测速", systemImage: "speedometer")
+                        .font(.system(size: 19, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                }
+                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: tint, cornerRadius: 16))
+
+                Button {
+                    editingConfig = src
+                } label: {
+                    Label("编辑", systemImage: "pencil")
+                        .font(.system(size: 19, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                }
+                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: tint, cornerRadius: 16))
+
+                Spacer(minLength: 4)
+
+                Button(role: .destructive) {
+                    pendingRemoval = src
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 19, weight: .semibold))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                }
+                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: tint, cornerRadius: 16))
+                .accessibilityLabel("移除服务器")
             }
             .focusSection()
         }
@@ -243,7 +253,7 @@ public struct SourceManagerView: View {
     }
 
     private func syncModalFlag() {
-        isModalPresented = isCreatingNew || editingConfig != nil || speedTestSource != nil
+        isModalPresented = isCreatingNew || editingConfig != nil || speedTestSource != nil || pendingRemoval != nil
     }
 
     private func applyPrefillIfNeeded() {
@@ -522,6 +532,7 @@ private struct LanSpeedTestSheet: View {
 
                     Button("关闭") { dismiss() }
                         .tvAdaptiveGlassButtonStyle()
+                    .accessibilityLabel("移除服务器")
                 }
             }
             .focusSection()

@@ -43,7 +43,7 @@ public struct SubtitleOverlayView: View {
     }
 
     private var effectiveBottomPadding: CGFloat {
-        max(0, virtualBottomFloor) + CGFloat(max(0, style.bottomInset))
+        max(60, max(0, virtualBottomFloor) + CGFloat(max(0, style.bottomInset)))
     }
 
     private var styleRenderID: String {
@@ -57,6 +57,7 @@ public struct SubtitleOverlayView: View {
                 styledSubtitleText(text)
                     .id(styleRenderID)
                     .multilineTextAlignment(textAlignment)
+                    .minimumScaleFactor(0.62)
                     .padding(.horizontal, style.backgroundOpacity > 0.02 ? 30 : 12)
                     .padding(.vertical, style.backgroundOpacity > 0.02 ? 12 : 4)
                     .background(
@@ -65,6 +66,7 @@ public struct SubtitleOverlayView: View {
                     )
                     .frame(maxWidth: .infinity, alignment: frameAlignment)
                     .padding(.horizontal, 96)
+                    .padding(.top, 60)
                     .padding(.bottom, effectiveBottomPadding)
                     .animation(.easeOut(duration: 0.16), value: effectiveBottomPadding)
             }

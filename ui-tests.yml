@@ -1,0 +1,25 @@
+include:
+  - project.yml
+name: CineDeckTV
+targets:
+  RemoteTests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.personal.cinedecktv.remotetests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CineDeckTV
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: CineDeckTV
+schemes:
+  RemoteCheck:
+    build:
+      targets:
+        CineDeckTV: all
+        RemoteTests: [test]
+    test:
+      targets:
+        - RemoteTests
