@@ -79,7 +79,8 @@ public struct PlayerScreenView: View {
     @State private var touchpadAccumulatedSeconds: Double = 0
     @State private var lastPlayPauseWallTime: CFTimeInterval = 0
     @State private var previewInput = ""
-    @FocusState private var videoFocused: Bool\n    @FocusState private var hudFocus: HUDFocusItem?
+    @FocusState private var videoFocused: Bool
+    @FocusState private var hudFocus: HUDFocusItem?
 
     public init(
         source: MediaSourceConfig,
