@@ -43,7 +43,7 @@ public struct SubtitleOverlayView: View {
     }
 
     private var effectiveBottomPadding: CGFloat {
-        max(60, max(0, virtualBottomFloor) + CGFloat(max(0, style.bottomInset)))
+        max(60, virtualBottomFloor) + CGFloat(max(0, style.bottomInset))
     }
 
     private var styleRenderID: String {

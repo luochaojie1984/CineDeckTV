@@ -94,13 +94,13 @@ public struct PlayerScreenView: View {
 
     private var activeEntry: VFSEntry { currentEntry ?? entry }
 
-    /// 仅在纯观影态激活底层遥控器按键捕获；HUD / 底部设置面板弹出时完全移出视图树，杜绝焦点劫持！
+    // Only the topmost presentation accepts navigation input.
     private var hasBlockingOverlay: Bool {
         errorMessage != nil || nextEpisodeCountdown != nil
     }
 
     private var isRemoteCaptureActive: Bool {
-        !showHUD && activeDrawer == nil && nextEpisodeCountdown == nil && !previewOpenHUD && errorMessage == nil
+        !showHUD && activeDrawer == nil && !hasBlockingOverlay
     }
 
     private var shouldRenderCustomSubtitleOverlay: Bool {
@@ -155,12 +155,12 @@ public struct PlayerScreenView: View {
                 )
             }
 
-            if !previewOpenHUD {
+            if !previewOpenHUD || !showHUD {
                 RemoteKeyCaptureView(
                     isCaptureEnabled: isRemoteCaptureActive,
-                    enableTouchpadScrub: env.settings.enableTouchpadScrub,
-                    onShortPress: { forward in handleShortPress(forward: forward) },
-                    onLongPressBegan: { forward in startScrub(forward: forward) },
+                    enableTouchpadScrub: !previewOpenHUD && env.settings.enableTouchpadScrub,
+                    onShortPress: { forward in if !previewOpenHUD { handleShortPress(forward: forward) } },
+                    onLongPressBegan: { forward in if !previewOpenHUD { startScrub(forward: forward) } },
                     onLongPressEnded: { endScrub() },
                     onTouchpadPanBegan: {
                         touchpadAccumulatedSeconds = 0

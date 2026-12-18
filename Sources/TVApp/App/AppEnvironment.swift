@@ -8,6 +8,8 @@ import PlaybackKit
 public enum PreviewScenario: String, Sendable {
     case home = "home"
     case history = "history"
+    case browserLong = "browser-long"
+    case detail = "detail"
     case browserGrid = "browser-grid"
     case browserList = "browser-list"
     case browserScraped = "browser-scraped"
@@ -96,7 +98,7 @@ public final class AppEnvironment: ObservableObject {
                 initialSettings.enginePreference = .mpv
             }
             #endif
-            if previewScenario == .browserScraped {
+            if previewScenario == .browserScraped || previewScenario == .detail {
                 initialSettings.enableMetadataDisplay = true
             }
             self.settings = initialSettings

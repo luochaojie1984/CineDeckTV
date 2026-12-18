@@ -188,7 +188,7 @@ struct RootView: View {
             selectedTab = .history
         case .home:
             selectedTab = .home
-        case .browserGrid, .browserList, .browserScraped:
+        case .browserGrid, .browserList, .browserScraped, .browserLong, .detail:
             selectedSource = env.sources.first
             selectedTab = .browser
         case .sources:

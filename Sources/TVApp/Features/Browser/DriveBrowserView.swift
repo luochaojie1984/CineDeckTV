@@ -80,6 +80,10 @@ public struct DriveBrowserView: View {
     }
 
     private func restorePath(for sourceID: UUID) {
+        if env.previewScenario == .browserLong {
+            navPath = [String(repeating: "/纪录片与电影合集 4K HDR 典藏", count: 24) + "/最后一级"]
+            return
+        }
         guard env.previewScenario == nil,
               let saved = env.lastVisitedPath(for: sourceID),
               saved != "/" else {
@@ -115,6 +119,7 @@ private struct DriveDirectoryPage: View {
     @StateObject private var metadataLoader = DirectoryMetadataLoader()
     @State private var selectedDetailVideo: VFSEntry?
     @State private var queuedPlayback: (MediaSourceConfig, VFSEntry)?
+    @State private var didPreviewDetail = false
     @State private var directoryRequest = UUID()
     @State private var displayedSource: MediaSourceConfig?
 
@@ -257,6 +262,8 @@ private struct DriveDirectoryPage: View {
                         .padding(.vertical, 12)
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.accent, cornerRadius: 16))
+                .accessibilityIdentifier("browser.parent")
+                .layoutPriority(1)
             }
 
             HStack(spacing: 16) {
@@ -856,6 +863,10 @@ private struct DriveDirectoryPage: View {
             guard !Task.isCancelled, directoryRequest == request else { return }
             entries = loaded
             updateIndex()
+            if env.previewScenario == .detail && !didPreviewDetail {
+                didPreviewDetail = true
+                selectedDetailVideo = visibleEntries.first(where: { $0.isVideo })
+            }
         } catch {
             guard !Task.isCancelled, directoryRequest == request else { return }
             errorMessage = error.localizedDescription

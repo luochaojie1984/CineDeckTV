@@ -22,7 +22,14 @@ final class RemoteTests: XCTestCase {
             while !control.hasFocus && Date() < deadline { Thread.sleep(forTimeInterval: 0.15) }
             XCTAssertTrue(control.hasFocus, "No focus: \(name)", file: file, line: line)
         }
-        let frame = control.frame
+        // Ignore the transient frame during tvOS navigation/sheet animation.
+        var frame = control.frame
+        for _ in 0..<8 {
+            Thread.sleep(forTimeInterval: 0.15)
+            let latest = control.frame
+            if !frame.isEmpty && frame == latest { break }
+            frame = latest
+        }
         let safe = app.frame.insetBy(dx: 80, dy: 60)
         print("BOUNDS \(name) \(frame) safe \(safe) focus=\(control.hasFocus)")
         XCTAssertFalse(frame.isEmpty, "Empty \(name)", file: file, line: line)
@@ -40,6 +47,24 @@ final class RemoteTests: XCTestCase {
             check(app, target)
             app.terminate()
         }
+    }
+
+    @MainActor
+    func testNestedViews() {
+        let folder = open("browser-long")
+        check(folder, "browser.parent")
+        check(folder, "browser.refresh")
+        XCUIRemote.shared.press(.menu)
+        let parent = folder.descendants(matching: .any).matching(identifier: "browser.parent").firstMatch
+        XCTAssertTrue(parent.waitForNonExistence(timeout: 4))
+        check(folder, "browser.refresh")
+        folder.terminate()
+
+        let detail = open("detail")
+        check(detail, "detail.play", focused: true)
+        XCUIRemote.shared.press(.menu)
+        check(detail, "browser.refresh")
+        detail.terminate()
     }
 
     @MainActor
@@ -62,6 +87,10 @@ final class RemoteTests: XCTestCase {
         remote.press(.menu)
         let hud = app.descendants(matching: .any).matching(identifier: "hud.subtitles").firstMatch
         XCTAssertTrue(hud.waitForNonExistence(timeout: 3), "Back must hide the transport")
+        remote.press(.select)
+        check(app, "hud.playPause", focused: true)
+        remote.press(.menu)
+        XCTAssertTrue(hud.waitForNonExistence(timeout: 3))
         remote.press(.menu)
         check(app, "home.hero")
     }

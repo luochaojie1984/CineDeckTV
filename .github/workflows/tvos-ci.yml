@@ -157,7 +157,7 @@ jobs:
               grep -i 'error:' xcode-log.txt | head -10 | while IFS= read -r problem; do echo "::error::$problem"; done
               exit 1
             }
-      - name: Boot tvOS Simulator and capture 8 screen previews
+      - name: Boot tvOS Simulator and capture 10 screen previews
         run: |
           set -euo pipefail
           UDID=$(python3 -c 'import json,subprocess; d=json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","-j"])); ts=[devs for k,devs in sorted(d.get("devices",{}).items(),reverse=True) if "tvOS" in k and devs]; print(next((x["udid"] for x in ts[0] if "Apple TV 4K" in x.get("name","")), ts[0][0]["udid"]))')
@@ -167,7 +167,7 @@ jobs:
           APP="sim-build/Debug-appletvsimulator/CineDeckTV.app"
           xcrun simctl install "$UDID" "$APP"
           mkdir -p screenshots
-          for screen in home history browser-grid browser-list browser-scraped sources player-hud settings; do
+          for screen in home history browser-grid browser-list browser-scraped browser-long detail sources player-hud settings; do
             xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
             SIMCTL_CHILD_CINEDECK_PREVIEW_SCREEN="$screen" xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper "--preview-screen=$screen"
             sleep 4
@@ -340,6 +340,7 @@ jobs:
             }
           grep -E 'BOUNDS |Test Case .*passed|Executed .* tests' remote-log.txt > screenshots/remote.txt
           grep -q 'testRemote.*passed' screenshots/remote.txt
+          grep -q 'testNestedViews.*passed' screenshots/remote.txt
           grep -q 'testPages.*passed' screenshots/remote.txt
           cat screenshots/remote.txt
       - name: Upload tvOS 27 Simulator screenshots

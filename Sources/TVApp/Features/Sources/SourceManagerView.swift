@@ -359,6 +359,7 @@ private struct SourceEditorSheet: View {
                             .padding(.vertical, 12)
                         }
                         .tvAdaptiveGlassButtonStyle()
+                        .disabled(isTesting)
 
                         Button("保存") {
                             if saveValidated() != nil { dismiss() }
@@ -473,6 +474,7 @@ private struct SourceEditorSheet: View {
             statusBanner = "请输入有效的主机地址"
             return
         }
+        guard !isTesting else { return }
         isTesting = true
         statusBanner = "正在握手检测 \(candidate.host):\(candidate.port)…"
         let existingPwd = password.isEmpty ? (existing.flatMap { KeychainCredentialStore.password(accountID: $0.id.uuidString) }) : password
