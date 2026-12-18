@@ -240,7 +240,8 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
             for press in presses {
                 switch press.type {
                 case .leftArrow, .rightArrow:
-                    endPress()
+                    guard pressedDirection == (press.type == .rightArrow) else { continue }
+                    endPress(cancelled: isCancelled)
                 case .upArrow, .downArrow, .select, .playPause:
                     // 吞掉释放事件，防止 playPause 松手时二次冒泡到 SwiftUI onPlayPauseCommand
                     break
@@ -263,11 +264,13 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
         }
 
         private func beginPress(forward: Bool) {
+            guard pressedDirection != forward else { return }
+            if pressedDirection != nil { endPress(cancelled: true) }
             pressedDirection = forward
             didTriggerLongPress = false
             longPressWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.pressedDirection != nil else { return }
+                guard let self, self.pressedDirection == forward else { return }
                 self.didTriggerLongPress = true
                 self.coordinator?.parent.onLongPressBegan(forward)
             }
@@ -275,13 +278,13 @@ public struct RemoteKeyCaptureView: UIViewControllerRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + longPressDelay, execute: work)
         }
 
-        private func endPress() {
+        private func endPress(cancelled: Bool = false) {
             longPressWorkItem?.cancel()
             longPressWorkItem = nil
             guard let forward = pressedDirection else { return }
             if didTriggerLongPress {
                 coordinator?.parent.onLongPressEnded()
-            } else {
+            } else if !cancelled {
                 coordinator?.parent.onShortPress(forward)
             }
             resetPress()

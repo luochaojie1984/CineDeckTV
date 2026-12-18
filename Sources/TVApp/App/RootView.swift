@@ -86,7 +86,7 @@ struct RootView: View {
                         selectedTab = .home
                     }
                 )
-                .tabItem { Label("共享盘", systemImage: "externaldrive.connected.to.line.below") }
+                .tabItem { Label("片库", systemImage: "externaldrive.connected.to.line.below") }
                 .tag(MainTab.browser)
 
                 HistoryView(
@@ -98,7 +98,7 @@ struct RootView: View {
                         selectedTab = .browser
                     }
                 )
-                .tabItem { Label("观看历史", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") }
+                .tabItem { Label("历史", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") }
                 .tag(MainTab.history)
 
                 SourceManagerView(

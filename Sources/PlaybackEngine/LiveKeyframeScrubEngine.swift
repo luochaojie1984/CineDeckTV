@@ -316,13 +316,12 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         }
     }
 
-    public var isReady: Bool {
-        workQueue.sync {
-            !isClosed && formatContext != nil && videoTrack != nil && decoder != nil
-        }
-    }
+    // Never block the main actor on a network read running on workQueue.
+    private let readiness = OSAllocatedUnfairLock<Bool>(initialState: false)
+    public var isReady: Bool { readiness.withLock { $0 } }
 
     public func resetTracking() {
+        latestGeneration.withLock { $0 &+= 1 }
         workQueue.async { [self] in
             lastRenderedPTS = Int64.min
             lastRenderedTime = -.infinity
@@ -421,12 +420,13 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                 decoder = d
                 scrubOptions = o
                 usingSoftwareFallback = sw
+                readiness.withLock { $0 = true }
                 cont.resume()
             }
         }
     }
 
-    public func decodePreviewFrame(at targetTime: TimeInterval, requestedSpeed: Double = 8.0) async -> ScrubDecodeOutcome {
+    public func decodePreviewFrame(at targetTime: TimeInterval, requestedSpeed: Double = 8.0, backward: Bool? = nil) async -> ScrubDecodeOutcome {
         let myGen = latestGeneration.withLock { gen -> UInt64 in
             gen &+= 1
             return gen
@@ -441,6 +441,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                 let outcome = decodeOnQueue(
                     targetTime: max(0, targetTime),
                     requestedSpeed: max(1.0, requestedSpeed),
+                    backward: backward,
                     generation: myGen
                 )
                 cont.resume(returning: outcome)
@@ -464,6 +465,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
     }
 
     private func teardownOnQueue() {
+        readiness.withLock { $0 = false }
         decoder?.shutdown()
         decoder = nil
         formatContext?.close()
@@ -491,12 +493,12 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         return fallback
     }
 
-    private func decodeOnQueue(targetTime: TimeInterval, requestedSpeed: Double, generation: UInt64) -> ScrubDecodeOutcome {
+    private func decodeOnQueue(targetTime: TimeInterval, requestedSpeed: Double, backward: Bool?, generation: UInt64) -> ScrubDecodeOutcome {
         guard let ctx = formatContext, let vTrack = videoTrack else {
             return .unavailable
         }
 
-        let movingBackward = (lastRequestedTarget.isFinite && targetTime < lastRequestedTarget - 0.15)
+        let movingBackward = backward ?? (lastRequestedTarget.isFinite && targetTime < lastRequestedTarget)
         let movingForward = !movingBackward
         lastRequestedTarget = targetTime
 
@@ -621,7 +623,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                         } else if let earlier2 = seekAndDecodeSingleFrame(
                             ctx: ctx,
                             vTrack: vTrack,
-                            seekTime: max(0, lastRenderedTime - 9.0),
+                            seekTime: max(0, min(targetTime, lastRenderedTime - 1.2) - max(0.5, requestedSpeed * 0.08)),
                             flags: 1,
                             generation: generation
                         ) {
@@ -882,7 +884,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         boxLock.withLock { $0 = box }
     }
 
-    public func decodePreviewFrame(at targetTime: TimeInterval, requestedSpeed: Double = 8.0) async -> ScrubDecodeOutcome {
+    public func decodePreviewFrame(at targetTime: TimeInterval, requestedSpeed: Double = 8.0, backward: Bool? = nil) async -> ScrubDecodeOutcome {
         _ = requestedSpeed
         guard let box = boxLock.withLock({ $0 }) else { return .unavailable }
         let cmTime = CMTime(seconds: max(0, targetTime), preferredTimescale: 600)

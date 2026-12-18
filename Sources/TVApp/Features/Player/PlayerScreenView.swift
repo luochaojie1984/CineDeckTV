@@ -14,6 +14,7 @@ import AppPreferences
 /// - 进度条与按遥控器确定弹出的设置面板均紧贴底边且严格位于视频画框内，支持 Siri Remote 左右/上下无缝调节全部设置项。
 public struct PlayerScreenView: View {
     private enum HUDFocusItem: Hashable {
+        case skipBack, skipAhead
         case playPause
         case decodeAndEngine
         case subtitles
@@ -64,6 +65,7 @@ public struct PlayerScreenView: View {
     @State private var statsPollTask: Task<Void, Never>?
     @State private var historySaveTask: Task<Void, Never>?
 
+    @State private var previewSidecar: String?
     @State private var nextEpisodeEntry: VFSEntry?
     @State private var nextEpisodeCountdown: Int?
     @State private var nextEpisodeTimerTask: Task<Void, Never>?
@@ -304,9 +306,7 @@ public struct PlayerScreenView: View {
                                     hudAutoHideTask?.cancel()
                                 },
                                 onClose: {
-                                    withAnimation(TVTokens.Motion.focus) { activeDrawer = nil }
-                                    claimHUDFocus(.decodeAndEngine)
-                                    scheduleHUDAutoHide()
+                                    closeDrawer()
                                 }
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -359,12 +359,6 @@ public struct PlayerScreenView: View {
                 scheduleHUDAutoHide()
             }
         }
-        .background(
-            TVMenuBackOverlay(isEnabled: !previewOpenHUD) {
-                handlePlayerMenuBack()
-            }
-            .allowsHitTesting(false)
-        )
         .onExitCommand {
             handlePlayerMenuBack()
         }
@@ -423,6 +417,8 @@ public struct PlayerScreenView: View {
             guard !previewOpenHUD, !didDismiss else { return }
             switch newPhase {
             case .background:
+                scrubEpoch &+= 1
+                isCommittingScrub = false
                 let pos = scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime
                 if pos > 0 {
                     resumePositionAfterBackground = pos
@@ -453,6 +449,7 @@ public struct PlayerScreenView: View {
         }
         .onDisappear {
             didDismiss = true
+            scrubEpoch &+= 1
             UIApplication.shared.isIdleTimerDisabled = false
             scrubPrepareTask?.cancel()
             scrubPrepareTask = nil
@@ -549,6 +546,11 @@ public struct PlayerScreenView: View {
     }
 
     private func startPlayback(for item: VFSEntry, startAt: Double) async {
+        scrubEpoch &+= 1
+        isCommittingScrub = false
+        scrub.cancelAll()
+        previewSidecar = nil
+        nextEpisodeEntry = nil
         currentEntry = item
         errorMessage = nil
         didScheduleScrubWarmup = false
@@ -638,11 +640,7 @@ public struct PlayerScreenView: View {
 
             guard let provider = openedProvider, let streamURL = openedURL, !didDismiss else { return }
 
-            // 兜底定时器：若个别内核未触发首帧回调（如 AVPlayer），6 秒后再低优先级预热快进引擎，避开起播 SMB 竞争
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 6_000_000_000)
-                scheduleDelayedScrubWarmup(provider: provider, streamURL: streamURL, itemPath: item.path)
-            }
+            scheduleDelayedScrubWarmup(provider: provider, streamURL: streamURL, itemPath: item.path)
 
             if effectiveStartAt > 10 {
                 withAnimation { showResumeBanner = true }
@@ -669,11 +667,16 @@ public struct PlayerScreenView: View {
         didScheduleScrubWarmup = true
         let localScrub = scrubEngine
         scrubPrepareTask?.cancel()
-        scrubPrepareTask = Task.detached(priority: .utility) {
+        scrubPrepareTask = Task(priority: .utility) { @MainActor in
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             if Task.isCancelled { return }
-            let directReader = try? await provider.openSynchronousScrubReader(path: itemPath)
-            if Task.isCancelled { return }
+            guard activeEntry.path == itemPath else { return }
+            let input = previewSidecar ?? itemPath
+            let directReader = try? await provider.openSynchronousScrubReader(path: input)
+            if Task.isCancelled {
+                directReader?.closeSync()
+                return
+            }
             await localScrub.prepare(url: streamURL, directReader: directReader)
         }
     }
@@ -724,6 +727,12 @@ public struct PlayerScreenView: View {
     private func resolveNextEpisode(provider: any VFSProvider, currentItem: VFSEntry) async {
         let parent = (currentItem.path as NSString).deletingLastPathComponent
         guard let siblings = try? await provider.list(path: parent) else { return }
+        guard activeEntry.path == currentItem.path, !didDismiss else { return }
+        if provider.kind == .smb, let sidecar = siblings.first(where: {
+            !$0.isDirectory && $0.path == currentItem.path + ".cdpreview"
+        }), (sidecar.modifiedAt ?? .distantPast) >= (currentItem.modifiedAt ?? .distantPast) {
+            previewSidecar = sidecar.path
+        }
         let videos = siblings.filter { $0.isVideo }
         if let idx = videos.firstIndex(where: { $0.path == currentItem.path }), idx + 1 < videos.count {
             nextEpisodeEntry = videos[idx + 1]
@@ -795,15 +804,18 @@ public struct PlayerScreenView: View {
 
     private func previewScrubFrame(at target: TimeInterval) async -> TimeInterval {
         let epoch = scrubEpoch
+        let backward = scrub.movingBackward
         if scrubEngine.isReady {
             let outcome = await scrubEngine.decodePreviewFrame(
                 at: target,
-                requestedSpeed: max(1.0, scrub.requestedSpeed)
+                requestedSpeed: max(1.0, scrub.requestedSpeed),
+                backward: backward
             )
             // 严防过期预览帧覆盖正在播放的主视频层（导致“声音动、画面卡在预览帧”）
             guard scrub.isScrubbing, !isCommittingScrub, scrubEpoch == epoch, !Task.isCancelled else {
                 return target
             }
+            guard backward == scrub.movingBackward else { return .nan }
             switch outcome {
             case .frame(let preview):
                 scrubFramePresenter.present(preview)
@@ -817,7 +829,12 @@ public struct PlayerScreenView: View {
         guard scrub.isScrubbing, !isCommittingScrub, scrubEpoch == epoch, !Task.isCancelled else {
             return target
         }
-        return await coordinator.seekToKeyframePreview(at: target)
+        // A fallback seek updates the playback surface, not the independent preview layer.
+        let time = await coordinator.seekToKeyframePreview(at: target)
+        guard epoch == scrubEpoch, !Task.isCancelled, scrub.isScrubbing else { return .nan }
+        scrubFramePresenter.clear()
+        scrubFramePresenter.beginScrubSession()
+        return time
     }
 
     private func exitScrubStateAndSeek(to finalTarget: TimeInterval, accurate: Bool) async {
@@ -826,8 +843,10 @@ public struct PlayerScreenView: View {
         let shouldResume = wasPlayingBeforeScrub
         scrubFramePresenter.stopAcceptingFrames()
         await streamCache?.setScrubMode(false)
+        guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
         proxy?.setScrubMode(false)
         await coordinator.seekAndWait(to: finalTarget, accurate: accurate, resumePlaying: shouldResume)
+        guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
         coordinator.setMuted(false)
         try? await Task.sleep(nanoseconds: 90_000_000)
         if scrubEpoch == epoch && !scrub.isScrubbing {
@@ -869,6 +888,7 @@ public struct PlayerScreenView: View {
 
     private func startScrub(forward: Bool) {
         if env.settings.longPressSeekMode == .continuousFastPlay && forward && !scrub.isScrubbing {
+            wasPlayingBeforeScrub = coordinator.isPlaying
             fastPlayAnchorTime = coordinator.currentTime
             fastPlayStartWallTime = CACurrentMediaTime()
             fastPlayMeasuredRate = 3.0
@@ -897,6 +917,7 @@ public struct PlayerScreenView: View {
             isFastPlaying = false
             coordinator.setMuted(false)
             coordinator.setPlaybackRate(env.settings.playbackRate)
+            if !wasPlayingBeforeScrub { coordinator.pause() }
             return
         }
         scrub.commitHold { finalTarget in
@@ -942,7 +963,7 @@ public struct PlayerScreenView: View {
         withAnimation(TVTokens.Motion.focus) {
             showHUD = true
         }
-        claimHUDFocus(.decodeAndEngine)
+        claimHUDFocus(.playPause)
         scheduleHUDAutoHide()
     }
 
@@ -1012,13 +1033,27 @@ public struct PlayerScreenView: View {
         nextEpisodeTimerTask?.cancel()
     }
 
+    private func closeDrawer() {
+        let focus: HUDFocusItem = activeDrawer == .audio ? .audio :
+            (activeDrawer == .subtitles ? .subtitles : .decodeAndEngine)
+        withAnimation(TVTokens.Motion.focus) { activeDrawer = nil }
+        claimHUDFocus(focus)
+        scheduleHUDAutoHide()
+    }
+
     private func handlePlayerMenuBack() {
-        if scrub.isScrubbing {
-            commitActiveScrub()
+        if isFastPlaying {
+            endScrub()
+        } else if scrub.isScrubbing {
+            let anchor = scrub.originTime
+            scrub.cancelAll()
+            let epoch = scrubEpoch
+            Task { @MainActor in
+                guard epoch == scrubEpoch, !didDismiss else { return }
+                await exitScrubStateAndSeek(to: anchor, accurate: true)
+            }
         } else if activeDrawer != nil {
-            withAnimation(TVTokens.Motion.focus) { activeDrawer = nil }
-            claimHUDFocus(.decodeAndEngine)
-            scheduleHUDAutoHide()
+            closeDrawer()
         } else if nextEpisodeCountdown != nil {
             nextEpisodeTimerTask?.cancel()
             nextEpisodeCountdown = nil
@@ -1124,8 +1159,10 @@ public struct PlayerScreenView: View {
                             .offset(x: max(0, min(proxy.size.width - 3, fillWidth - 1.5)))
                     }
                 }
-                .frame(width: 440, height: 7)
+                .frame(width: 510, height: 8)
 
+                Label("取消", systemImage: "chevron.backward.circle")
+                    .font(TVTokens.Typography.tertiary)
                 Text(formatTime(coordinator.duration))
                     .font(.system(size: 19, weight: .medium, design: .monospaced))
                     .foregroundStyle(TVTokens.Color.secondaryText)
@@ -1142,7 +1179,7 @@ public struct PlayerScreenView: View {
         VStack {
             HStack {
                 Spacer()
-                Label("已为您定位到上次观看进度 \(formatTime(initialResumePosition))", systemImage: "bookmark.fill")
+                Label("继续播放 · \(formatTime(initialResumePosition))", systemImage: "bookmark.fill")
                     .font(TVTokens.Typography.secondary)
                     .padding(.horizontal, 22)
                     .padding(.vertical, 12)
@@ -1155,6 +1192,22 @@ public struct PlayerScreenView: View {
     }
 
     /// 贴底圆润胶囊播放控制栏与进度条：大字号 10-foot 按钮与胶囊圆角，支持遥控器左右键顺畅切换所有按钮。
+    private func skipButton(forward: Bool) -> some View {
+        Button {
+            let target = coordinator.currentTime + (forward ? 10 : -10)
+            let end = coordinator.duration > 0 ? max(0, coordinator.duration - 0.5) : max(0, target)
+            coordinator.seek(to: min(end, max(0, target)), accurate: true)
+            scheduleHUDAutoHide()
+        } label: {
+            Image(systemName: forward ? "goforward.10" : "gobackward.10")
+                .font(.system(size: 27, weight: .semibold))
+                .frame(width: 62, height: 50)
+        }
+        .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, cornerRadius: 999))
+        .accessibilityLabel(forward ? "快进十秒" : "快退十秒")
+        .focused($hudFocus, equals: forward ? .skipAhead : .skipBack)
+    }
+
     private var floatingTransportHUD: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 14) {
@@ -1179,6 +1232,7 @@ public struct PlayerScreenView: View {
             )
 
             HStack(spacing: 12) {
+                skipButton(forward: false)
                 Button {
                     togglePlayPause()
                     scheduleHUDAutoHide()
@@ -1191,6 +1245,7 @@ public struct PlayerScreenView: View {
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
                 .focused($hudFocus, equals: .playPause)
+                skipButton(forward: true)
 
                 Button {
                     hudAutoHideTask?.cancel()
@@ -1201,11 +1256,11 @@ public struct PlayerScreenView: View {
                     if nextDrawer != nil {
                         hudFocus = nil
                     } else {
-                        claimHUDFocus(.decodeAndEngine)
+                        claimHUDFocus(.playPause)
                         scheduleHUDAutoHide()
                     }
                 } label: {
-                    Label("解码·内核", systemImage: "cpu.fill")
+                    Label("播放设置", systemImage: "cpu.fill")
                         .font(.system(size: 20, weight: .bold))
                         .lineLimit(1)
                         .padding(.horizontal, 20)
@@ -1227,7 +1282,7 @@ public struct PlayerScreenView: View {
                         scheduleHUDAutoHide()
                     }
                 } label: {
-                    Label("字幕设置", systemImage: "captions.bubble.fill")
+                    Label("字幕", systemImage: "captions.bubble.fill")
                         .font(.system(size: 20, weight: .bold))
                         .lineLimit(1)
                         .padding(.horizontal, 20)
@@ -1298,10 +1353,10 @@ public struct PlayerScreenView: View {
         .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .tvGlassSurface(cornerRadius: 30, clear: false)
-        .defaultFocus($hudFocus, .decodeAndEngine)
+        .defaultFocus($hudFocus, .playPause)
         .onAppear {
             if !previewOpenHUD && activeDrawer == nil {
-                claimHUDFocus(.decodeAndEngine)
+                claimHUDFocus(.playPause)
             }
         }
     }

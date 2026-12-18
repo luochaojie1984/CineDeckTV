@@ -25,7 +25,7 @@ public struct HistoryView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("观看历史")
                             .font(TVTokens.Typography.pageTitle)
-                        Text("精准记录断点时刻，一键续播局域网高码率影片")
+                        Text("选择影片，从上次停下的位置继续。")
                             .font(TVTokens.Typography.secondary)
                             .foregroundStyle(TVTokens.Color.secondaryText)
                     }
@@ -53,7 +53,7 @@ public struct HistoryView: View {
                             .foregroundStyle(TVTokens.Color.accent)
                         Text("还没有观看记录")
                             .font(TVTokens.Typography.sectionTitle)
-                        Text("从「共享盘」任意打开一段影片后，播放进度会自动保存在本地。")
+                        Text("从「片库」任意打开一段影片后，播放进度会自动保存在本地。")
                             .font(TVTokens.Typography.secondary)
                             .foregroundStyle(TVTokens.Color.secondaryText)
                     }

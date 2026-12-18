@@ -43,8 +43,8 @@ public enum TVTokens {
 
     public enum Color {
         public static let backgroundTop = SwiftUI.Color(red: 0.022, green: 0.036, blue: 0.086)
-        public static let backgroundMid = SwiftUI.Color(red: 0.044, green: 0.068, blue: 0.148)
-        public static let backgroundBottom = SwiftUI.Color(red: 0.028, green: 0.042, blue: 0.098)
+        public static let backgroundMid = SwiftUI.Color(red: 0.025, green: 0.047, blue: 0.090)
+        public static let backgroundBottom = SwiftUI.Color(red: 0.014, green: 0.022, blue: 0.045)
 
         public static let accent = SwiftUI.Color(red: 0.24, green: 0.76, blue: 0.99)
         public static let amber = SwiftUI.Color(red: 0.98, green: 0.71, blue: 0.26)
@@ -59,11 +59,11 @@ public enum TVTokens {
         public static let backTint = SwiftUI.Color.white.opacity(0.28)
         public static let cardSurface = SwiftUI.Color.white.opacity(0.075)
         public static let secondaryText = SwiftUI.Color.white.opacity(0.78)
-        public static let tertiaryText = SwiftUI.Color.white.opacity(0.56)
+        public static let tertiaryText = SwiftUI.Color.white.opacity(0.70)
     }
 
     public enum Motion {
-        public static let focus = Animation.spring(response: 0.30, dampingFraction: 0.74)
+        public static let focus = Animation.spring(response: 0.26, dampingFraction: 0.86)
         public static let panel = Animation.spring(response: 0.36, dampingFraction: 0.80)
         public static let ambient = Animation.easeInOut(duration: 0.85)
     }
@@ -125,7 +125,7 @@ public struct CinemaAmbientBackdrop: View {
 
     private var primaryOrb: Color {
         switch palette {
-        case .home: return TVTokens.Color.amber
+        case .home: return TVTokens.Color.indigo
         case .browser: return TVTokens.Color.folderTint
         case .history: return TVTokens.Color.violet
         case .sources: return TVTokens.Color.emerald
@@ -145,7 +145,7 @@ public struct CinemaAmbientBackdrop: View {
 
     private var tertiaryOrb: Color {
         switch palette {
-        case .home: return TVTokens.Color.violet
+        case .home: return TVTokens.Color.folderTint
         case .browser: return TVTokens.Color.emerald
         case .history: return TVTokens.Color.accent
         case .sources: return TVTokens.Color.violet

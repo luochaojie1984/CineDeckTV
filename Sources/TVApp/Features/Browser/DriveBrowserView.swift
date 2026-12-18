@@ -116,16 +116,30 @@ private struct DriveDirectoryPage: View {
     @State private var selectedDetailVideo: VFSEntry?
 
     /// 严格仅展示「文件夹」与「可播放视频」，自动隐藏字幕文件与不支持播放的杂项文件。
-    private var visibleEntries: [VFSEntry] {
-        entries.filter { $0.isDirectory || $0.isVideo }
+    @State private var visibleEntries: [VFSEntry] = []
+    @State private var directoryCount = 0
+    @State private var order = DirectoryOrder.original
+    private var videoCount: Int { visibleEntries.count - directoryCount }
+
+    private enum DirectoryOrder: String, CaseIterable {
+        case original = "默认顺序", name = "名称", recent = "最新修改", size = "文件大小"
     }
 
-    private var directoryCount: Int {
-        visibleEntries.filter(\.isDirectory).count
-    }
-
-    private var videoCount: Int {
-        visibleEntries.filter(\.isVideo).count
+    // Metadata arrives in batches. Never rescan or sort the directory on a focus/metadata redraw.
+    private func updateIndex() {
+        var items = entries.filter { $0.isDirectory || $0.isVideo }
+        directoryCount = items.reduce(0) { $0 + ($1.isDirectory ? 1 : 0) }
+        if order != .original {
+            items.sort { lhs, rhs in
+                if lhs.isDirectory != rhs.isDirectory { return lhs.isDirectory }
+                if order == .size && lhs.size != rhs.size { return lhs.size > rhs.size }
+                if order == .recent && lhs.modifiedAt != rhs.modifiedAt {
+                    return (lhs.modifiedAt ?? .distantPast) > (rhs.modifiedAt ?? .distantPast)
+                }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        }
+        visibleEntries = items
     }
 
     private var effectiveIsGrid: Bool {
@@ -284,6 +298,21 @@ private struct DriveDirectoryPage: View {
             Spacer()
 
             HStack(spacing: 12) {
+                Menu {
+                    ForEach(DirectoryOrder.allCases, id: \.self) { option in
+                        Button {
+                            order = option
+                            updateIndex()
+                        } label: {
+                            Label(option.rawValue, systemImage: order == option ? "checkmark" : "arrow.up.arrow.down")
+                        }
+                    }
+                } label: {
+                    Label(order.rawValue, systemImage: "arrow.up.arrow.down")
+                        .font(TVTokens.Typography.button)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                }
+                .tvAdaptiveGlassButtonStyle()
                 if env.sources.count > 1, let current = source {
                     Menu {
                         ForEach(env.sources) { src in
@@ -294,7 +323,7 @@ private struct DriveDirectoryPage: View {
                             }
                         }
                     } label: {
-                        Label("切换服务器", systemImage: "arrow.left.arrow.right")
+                        Label("切换", systemImage: "arrow.left.arrow.right")
                             .font(TVTokens.Typography.button)
                             .lineLimit(1)
                             .padding(.horizontal, 18)
@@ -309,7 +338,7 @@ private struct DriveDirectoryPage: View {
                     env.update(settings: copy)
                 } label: {
                     Label(
-                        effectiveMetadataEnabled ? "刮削详情：开" : "刮削详情：关",
+                        effectiveMetadataEnabled ? "详情：开" : "详情：关",
                         systemImage: effectiveMetadataEnabled ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack"
                     )
                     .font(TVTokens.Typography.button)
@@ -328,7 +357,7 @@ private struct DriveDirectoryPage: View {
                         storedIsGrid.toggle()
                     }
                 } label: {
-                    Label(effectiveIsGrid ? "列表视图" : "网格视图", systemImage: effectiveIsGrid ? "list.bullet" : "square.grid.2x2")
+                    Label(effectiveIsGrid ? "列表" : "网格", systemImage: effectiveIsGrid ? "list.bullet" : "square.grid.2x2")
                         .font(TVTokens.Typography.button)
                         .lineLimit(1)
                         .padding(.horizontal, 18)
@@ -353,7 +382,7 @@ private struct DriveDirectoryPage: View {
         .tvGlassSurface(cornerRadius: TVTokens.Radius.panel, clear: false)
     }
 
-    /// 纯净横条列表视图：全宽胶囊横条 + 严格边框内聚焦效果，无左侧树干竖线与分支横线。
+    /// 纯净横条列表：全宽胶囊横条 + 严格边框内聚焦效果，无左侧树干竖线与分支横线。
     private func listContent(source: MediaSourceConfig) -> some View {
         let items = visibleEntries
 
@@ -790,6 +819,7 @@ private struct DriveDirectoryPage: View {
     private func loadDirectory() async {
         guard let source else {
             entries = []
+            updateIndex()
             errorMessage = nil
             return
         }
@@ -797,7 +827,10 @@ private struct DriveDirectoryPage: View {
         errorMessage = nil
         do {
             let provider = try await env.provider(for: source)
-            entries = try await provider.list(path: currentPath)
+            let loaded = try await provider.list(path: currentPath)
+            guard !Task.isCancelled else { return }
+            entries = loaded
+            updateIndex()
         } catch {
             errorMessage = error.localizedDescription
         }

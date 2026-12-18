@@ -304,7 +304,7 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
         case .hlg: rangeTag = " HLG"
         default: rangeTag = ""
         }
-        stats.videoCodec = (player.videoFormat ?? "HEVC") + rangeTag
+        stats.videoCodec = (player.videoFormat ?? "—") + rangeTag
         if let audio = player.tracks(mediaType: .audio).first(where: { $0.isEnabled }) {
             stats.audioCodec = audio.name
         }

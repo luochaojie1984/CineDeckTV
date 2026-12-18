@@ -27,14 +27,13 @@ public struct HomeSpotlightView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                sourcesSection
+                spotlight
                     .focusSection()
-
-                bonjourSection
-                    .focusSection()
-
-                recentSection
-                    .focusSection()
+                if env.history.count > (featured == nil ? 0 : 1) {
+                    recentSection.focusSection()
+                }
+                sourcesSection.focusSection()
+                bonjourSection.focusSection()
             }
             .padding(.horizontal, TVTokens.Spacing.pageHorizontal)
             .padding(.top, 22)
@@ -44,10 +43,72 @@ public struct HomeSpotlightView: View {
         .onDisappear { bonjour.stop() }
     }
 
+    private var featured: PlaybackRecord? {
+        guard env.settings.enableResumePlayback else { return nil }
+        return env.history.first { record in
+            record.position > 0 && record.progress < 0.97 &&
+            env.sources.contains { $0.id == record.sourceID }
+        }
+    }
+
+    private var spotlight: some View {
+        let record = featured
+        let source = env.sources.first
+        let title = record.map { TVTitleFormatter.cleanDisplayTitle($0.title) } ?? source?.name ?? "CineDeck 影院"
+        let action = record != nil ? "继续播放" : (source == nil ? "添加服务器" : "打开片库")
+        return Button {
+            if let record { onResumeRecord(record) }
+            else if let source { onOpenSource(source) }
+            else { onOpenSourcesManager() }
+        } label: {
+            VStack(alignment: .leading, spacing: 18) {
+                Label("C I N E D E C K", systemImage: "play.circle.fill")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(Color(red: 0.62, green: 0.88, blue: 1))
+                Text(title)
+                    .font(.system(size: 62, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .frame(maxWidth: 970, alignment: .leading)
+                if let record {
+                    HStack(spacing: 20) {
+                        TVProgressBar(progress: record.progress, tint: .white,
+                                      secondaryTint: TVTokens.Color.accent, height: 7)
+                            .frame(width: 310)
+                        Text("\(formatClock(record.position))  ·  剩余 \(Int(max(1, record.remaining / 60))) 分钟")
+                            .monospacedDigit()
+                    }
+                    .font(TVTokens.Typography.secondary)
+                } else {
+                    Text(source == nil ? "连接局域网中的 SMB 或 WebDAV 共享，开始观影。" : "从已连接的共享目录选择影片。")
+                        .font(TVTokens.Typography.secondary)
+                        .foregroundStyle(TVTokens.Color.secondaryText)
+                }
+                Label(action, systemImage: record != nil ? "play.fill" : (source == nil ? "plus" : "folder.fill"))
+                    .font(.system(size: 24, weight: .semibold))
+                    .padding(.horizontal, 32).padding(.vertical, 15)
+                    .foregroundStyle(.black).background(.white, in: Capsule())
+                    .padding(.top, 8)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 62)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 390)
+            .background {
+                GeometryReader { bounds in
+                    Image("Horizon").resizable().scaledToFill()
+                        .frame(width: bounds.size.width, height: bounds.size.height)
+                        .clipped()
+                }
+            }
+        }
+        .buttonStyle(TVCardButtonStyle(cornerRadius: 38, focusedScale: 1.008))
+        .accessibilityLabel("\(action)，\(title)")
+    }
+
     private var sourcesSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 16) {
-                sectionHeader("局域网片源", subtitle: "SMB2/3 常驻预读句柄与 WebDAV 高速流媒体", icon: "externaldrive.connected.to.line.below.fill", tint: TVTokens.Color.accent)
+                sectionHeader("我的片库", subtitle: "SMB  ·  WebDAV", icon: "externaldrive.connected.to.line.below.fill", tint: TVTokens.Color.accent)
                 Spacer()
                 metadataToggleButton
             }
@@ -76,9 +137,6 @@ public struct HomeSpotlightView: View {
                                     Text(source.name)
                                         .font(TVTokens.Typography.gridPrimary)
                                         .lineLimit(1)
-                                    Circle()
-                                        .fill(TVTokens.Color.emerald)
-                                        .frame(width: 8, height: 8)
                                 }
                                 HStack(spacing: 8) {
                                     Text(source.kind.displayName)
@@ -146,7 +204,7 @@ public struct HomeSpotlightView: View {
             env.update(settings: copy)
         } label: {
             Label(
-                enabled ? "刮削详情：已开启（仅目录内）" : "刮削详情：已关闭",
+                enabled ? "影片详情：开" : "影片详情：关",
                 systemImage: enabled ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack"
             )
             .font(.system(size: 18, weight: .bold))
@@ -164,7 +222,7 @@ public struct HomeSpotlightView: View {
     private var bonjourSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                sectionHeader("局域网自动发现（mDNS / Bonjour）", subtitle: "自动探测同一网段内的 NAS 与共享主机", icon: "bonjour", tint: TVTokens.Color.emerald)
+                sectionHeader("附近的服务器", subtitle: "自动探测同一网段内的 NAS 与共享主机", icon: "bonjour", tint: TVTokens.Color.emerald)
                 if bonjour.isBrowsing {
                     ProgressView().scaleEffect(0.85)
                 }
@@ -218,24 +276,12 @@ public struct HomeSpotlightView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            sectionHeader("历史播放记录", subtitle: "从上次停下的精准时刻无缝续播", icon: "clock.arrow.circlepath", tint: TVTokens.Color.amber)
+            sectionHeader("最近观看", subtitle: "选择影片继续播放", icon: "clock.arrow.circlepath", tint: TVTokens.Color.amber)
 
-            if env.history.isEmpty {
-                HStack(spacing: 14) {
-                    Image(systemName: "film.stack")
-                        .font(.system(size: 24))
-                        .foregroundStyle(TVTokens.Color.amber)
-                    Text("暂无历史播放记录 · 从上方局域网片源选择影片开始观影")
-                        .font(TVTokens.Typography.secondary)
-                        .foregroundStyle(TVTokens.Color.secondaryText)
-                }
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .tvGlassSurface(cornerRadius: 18, clear: true)
-            } else {
+            if !env.history.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: TVTokens.Spacing.gridSpacing) {
-                        ForEach(env.history.prefix(10)) { record in
+                    LazyHStack(spacing: TVTokens.Spacing.gridSpacing) {
+                        ForEach(env.history.filter { $0.id != featured?.id }.prefix(10)) { record in
                             let entry = VFSEntry(path: record.path, name: record.title, isDirectory: false, size: 0, modifiedAt: nil)
                             let theme = TVMediaTheme.palette(forTitle: record.title)
                             Button {

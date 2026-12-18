@@ -11,7 +11,7 @@ public struct TVCardButtonStyle: ButtonStyle {
     public init(
         cornerRadius: CGFloat = TVTokens.Radius.card,
         fillColor: Color = TVTokens.Color.cardSurface,
-        focusedScale: CGFloat = 1.0,
+        focusedScale: CGFloat = 1.025,
         accentTint: Color = TVTokens.Color.accent
     ) {
         self.cornerRadius = cornerRadius
@@ -37,6 +37,7 @@ public struct TVCardButtonStyle: ButtonStyle {
         let focusedScale: CGFloat
         let accentTint: Color
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -49,7 +50,7 @@ public struct TVCardButtonStyle: ButtonStyle {
                                     colors: [
                                         Color.white.opacity(0.98),
                                         accentTint.opacity(0.95),
-                                        TVTokens.Color.violet.opacity(0.78)
+                                        Color.white.opacity(0.88)
                                     ],
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
@@ -63,7 +64,7 @@ public struct TVCardButtonStyle: ButtonStyle {
                                     startPoint: .topLeading,
                                     endPoint: .bottomTrailing
                                 ),
-                            lineWidth: isFocused ? 3.2 : 1.0
+                            lineWidth: isFocused ? 4 : 0.7
                         )
                 )
                 .clipShape(shape)
@@ -73,8 +74,8 @@ public struct TVCardButtonStyle: ButtonStyle {
                     x: 0,
                     y: isFocused ? 3 : 2
                 )
-                .scaleEffect(configuration.isPressed ? 0.988 : min(1.0, focusedScale))
-                .animation(TVTokens.Motion.focus, value: isFocused)
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.988 : (isFocused ? focusedScale : 1)))
+                .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
                 .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
                 .onChange(of: isFocused) { _, nowFocused in
                     if nowFocused { UISoundPlayer.focusMove() }
@@ -144,6 +145,7 @@ public struct TVListRowButtonStyle: ButtonStyle {
         let configuration: Configuration
         let accentTint: Color
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: TVTokens.Radius.card, style: .continuous)
@@ -182,8 +184,8 @@ public struct TVListRowButtonStyle: ButtonStyle {
                 )
                 .clipShape(shape)
                 .shadow(color: isFocused ? accentTint.opacity(0.18) : Color.black.opacity(0.16), radius: isFocused ? 5 : 2, y: isFocused ? 2 : 1)
-                .scaleEffect(configuration.isPressed ? 0.994 : 1.0)
-                .animation(TVTokens.Motion.focus, value: isFocused)
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.994 : 1.0))
+                .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
                 .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
                 .onChange(of: isFocused) { _, nowFocused in
                     if nowFocused { UISoundPlayer.focusMove() }
@@ -262,6 +264,7 @@ public struct TVPlayerOptionButtonStyle: ButtonStyle {
         let accentTint: Color
         let cornerRadius: CGFloat
         @Environment(\.isFocused) private var isFocused
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -284,13 +287,13 @@ public struct TVPlayerOptionButtonStyle: ButtonStyle {
                 )
                 .clipShape(shape)
                 .shadow(
-                    color: isFocused ? Color.white.opacity(0.48) : Color.clear,
+                    color: isFocused ? Color.white.opacity(0.26) : Color.clear,
                     radius: isFocused ? 7 : 0,
                     x: 0,
                     y: isFocused ? 2 : 0
                 )
-                .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: isFocused)
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : (isFocused ? 1.035 : 1)))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)
                 .onChange(of: isFocused) { _, nowFocused in
                     if nowFocused { UISoundPlayer.focusMove() }
                 }

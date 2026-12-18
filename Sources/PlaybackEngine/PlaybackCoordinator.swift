@@ -44,6 +44,7 @@ public final class PlaybackCoordinator: ObservableObject {
     public var onFirstFrameForSmokeTest: (() -> Void)?
 
     private var current: (any PlayerEngine)?
+    private var generation: UInt64 = 0
     private var currentURL: String = ""
     private var currentFileName: String = ""
     private var currentOptions = EngineLoadOptions()
@@ -64,6 +65,7 @@ public final class PlaybackCoordinator: ObservableObject {
     public var engine: (any PlayerEngine)? { current }
 
     public func load(url: String, fileName: String = "", startAt: TimeInterval, options: EngineLoadOptions, preference: EngineKind = .automatic) {
+        generation &+= 1
         currentURL = url
         currentFileName = fileName
         currentOptions = options
@@ -268,6 +270,7 @@ public final class PlaybackCoordinator: ObservableObject {
     }
 
     public func shutdown() {
+        generation &+= 1
         ksEngine.shutdown()
         fsEngine.shutdown()
         avEngine.shutdown()
@@ -307,7 +310,7 @@ public final class PlaybackCoordinator: ObservableObject {
             self?.onPlaybackFinished?()
         }
         ksEngine.onError = { [weak self] message in
-            guard let self else { return }
+            guard let self, self.activeEngine == .ksplayer else { return }
             if self.currentPreference == .automatic && !self.didFallbackKS && !self.currentURL.isEmpty {
                 self.didFallbackKS = true
                 self.fallbackNotice = "KSPlayer 播放异常，已自动切换至 FSPlayer"
@@ -347,17 +350,23 @@ public final class PlaybackCoordinator: ObservableObject {
             self?.onPlaybackFinished?()
         }
         fsEngine.onError = { [weak self] message in
-            guard let self else { return }
+            guard let self, self.activeEngine == .fsplayer else { return }
             if !self.didRetryFSForCurrentItem && !self.currentURL.isEmpty {
                 self.didRetryFSForCurrentItem = true
                 let resumeAt = max(0, self.currentTime)
                 let urlSnapshot = self.currentURL
-                let optsSnapshot = self.currentOptions
+                let generation = self.generation
+                var retry = self.currentOptions
+                if self.currentPreference == .automatic && retry.hardwareDecode {
+                    retry.hardwareDecode = false
+                    self.fallbackNotice = "硬解播放失败，正在尝试 FFmpeg 软件解码"
+                }
+                let optsSnapshot = retry
                 let allowFallback = self.currentPreference == .automatic && Self.isAVPlayerCompatibleContainer(self.currentFileName)
                 self.fsEngine.shutdown()
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 150_000_000)
-                    guard let self, self.currentURL == urlSnapshot else { return }
+                    guard let self, self.generation == generation, self.currentURL == urlSnapshot, self.activeEngine == .fsplayer else { return }
                     self.startFS(url: urlSnapshot, startAt: resumeAt, options: optsSnapshot, allowFallback: allowFallback)
                 }
                 return
@@ -408,8 +417,8 @@ public final class PlaybackCoordinator: ObservableObject {
             isPlaying = true
             layerRevision = ksEngine.layerRevision
         } catch {
-            lastError = error.localizedDescription
-            if allowFallback && !didFallbackKS {
+            guard allowFallback && !didFallbackKS else { lastError = error.localizedDescription; return }
+            do {
                 didFallbackKS = true
                 fallbackNotice = "KSPlayer 初始化失败，已回退至 FSPlayer"
                 startFS(url: url, startAt: startAt, options: options, allowFallback: true)
@@ -422,13 +431,15 @@ public final class PlaybackCoordinator: ObservableObject {
         avEngine.shutdown()
         do {
             try fsEngine.load(url: url, startAt: startAt, options: options)
+            currentOptions = options
+            isHardwareDecode = options.hardwareDecode
             current = fsEngine
             activeEngine = .fsplayer
             isPlaying = true
             layerRevision = fsEngine.layerRevision + 10_000
         } catch {
-            lastError = error.localizedDescription
-            if allowFallback && !didFallbackForCurrentItem {
+            guard allowFallback && !didFallbackForCurrentItem && Self.isAVPlayerCompatibleContainer(currentFileName) else { lastError = error.localizedDescription; return }
+            do {
                 didFallbackForCurrentItem = true
                 fallbackNotice = "FSPlayer 初始化失败，已回退至 AVPlayer"
                 startAV(url: url, startAt: startAt, options: options)
@@ -441,6 +452,7 @@ public final class PlaybackCoordinator: ObservableObject {
         fsEngine.shutdown()
         do {
             try avEngine.load(url: url, startAt: startAt, options: options)
+            isHardwareDecode = true
             current = avEngine
             activeEngine = .avplayer
             isPlaying = true

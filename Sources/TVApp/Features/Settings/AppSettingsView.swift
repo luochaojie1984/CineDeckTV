@@ -4,6 +4,7 @@ import AppPreferences
 /// 偏好设置工坊：双栏 Apple TV 4K 液态玻璃控制台（左栏分类导航 + 右栏分组卡片与实时快进胶囊预览，零截断零溢出）。
 public struct AppSettingsView: View {
     @EnvironmentObject private var env: AppEnvironment
+    @AppStorage("cinedeck.quietUI") private var quietUI = false
     @State private var selectedCategory: SettingsCategory = .playback
 
     public init() {}
@@ -59,14 +60,14 @@ public struct AppSettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("偏好设置")
                         .font(TVTokens.Typography.pageTitle)
-                    Text("专为 Apple TV 4K 调优的解码性能、闭环同步快进与 tvOS 液态玻璃视效")
+                    Text("播放、画面、遥控器与存储")
                         .font(TVTokens.Typography.secondary)
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }
                 Spacer()
                 HStack(spacing: 10) {
                     Circle().fill(TVTokens.Color.emerald).frame(width: 8, height: 8)
-                    Text("CineDeck 影院 0.6.0 · KS + FS + AV")
+                    Text("CineDeck 影院  ·  0.6.0")
                         .font(.system(size: 18, weight: .semibold, design: .monospaced))
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }
@@ -294,7 +295,13 @@ public struct AppSettingsView: View {
             settingCard(title: "连续观影与智能记忆", subtitle: "剧集连播、历史断点续播与简体中文字幕优先匹配") {
                 VStack(alignment: .leading, spacing: 14) {
                     gridChoices(
-                        items: [(true, "自动连播下一集：开"), (false, "自动连播下一集：关")],
+                        items: [(false, "界面音效：开"), (true, "界面音效：关")],
+                    columns: 2,
+                    selected: quietUI,
+                    tint: TVTokens.Color.accent
+                ) { quietUI = $0 }
+                gridChoices(
+                    items: [(true, "自动连播下一集：开"), (false, "自动连播下一集：关")],
                         columns: 2,
                         selected: env.settings.autoPlayNextEpisode,
                         tint: TVTokens.Color.accent

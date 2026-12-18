@@ -24,7 +24,7 @@ public struct VFSEntry: Identifiable, Hashable, Sendable {
 
     /// 视频容器白名单：覆盖设计规划里要求的 MKV/MP4/MOV/TS/AVI 及常见衍生。
     public static let videoExtensions: Set<String> = [
-        "mkv", "mp4", "m4v", "mov", "ts", "m2ts", "mts", "avi", "wmv", "flv", "webm", "iso", "rmvb", "mpg", "mpeg"
+        "mkv", "mp4", "m4v", "mov", "ts", "m2ts", "mts", "avi", "wmv", "flv", "webm", "iso", "rmvb", "mpg", "mpeg", "m2v", "m2t", "mxf", "vob", "hevc", "h265", "h264", "ivf"
     ]
 
     public static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "vtt", "sup", "sub"]
@@ -45,6 +45,7 @@ public struct VFSEntry: Identifiable, Hashable, Sendable {
         if upper.contains("HDR10+") { result.append("HDR10+") } else if upper.contains("HDR") { result.append("HDR10") }
         if upper.contains("H265") || upper.contains("H.265") || upper.contains("HEVC") || upper.contains("X265") { result.append("HEVC") }
         if upper.contains("H264") || upper.contains("H.264") || upper.contains("X264") { result.append("H.264") }
+        if upper.contains("VP9") || upper.contains("VP09") { result.append("VP9") }
         if upper.contains("AV1") { result.append("AV1") }
         if upper.contains("10BIT") || upper.contains("10-BIT") || upper.contains("10 BIT") { result.append("10bit") }
         if upper.contains("ATMOS") { result.append("Atmos") }

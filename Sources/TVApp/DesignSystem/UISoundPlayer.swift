@@ -1,17 +1,27 @@
 import Foundation
 import AudioToolbox
 
-/// tvOS 没有震动反馈，焦点移动与操作反馈用极短系统音效替代。
+@MainActor
 public enum UISoundPlayer {
-    public static func focusMove() {
-        AudioServicesPlaySystemSound(0x450)
+    private static var sounds: [String: SystemSoundID] = [:]
+    private static var lastCue: TimeInterval = -.infinity
+
+    private static func cue(_ name: String, gap: TimeInterval) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastCue > gap, !UserDefaults.standard.bool(forKey: "cinedeck.quietUI") else { return }
+        if sounds[name] == nil {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "wav") else { return }
+            var id: SystemSoundID = 0
+            guard AudioServicesCreateSystemSoundID(url as CFURL, &id) == 0 else { return }
+            sounds[name] = id
+        }
+        if let id = sounds[name] {
+            lastCue = now
+            AudioServicesPlaySystemSound(id)
+        }
     }
 
-    public static func select() {
-        AudioServicesPlaySystemSound(0x451)
-    }
-
-    public static func error() {
-        AudioServicesPlaySystemSound(0x457)
-    }
+    public static func focusMove() { cue("Glide", gap: 0.095) }
+    public static func select() { cue("Confirm", gap: 0.035) }
+    public static func error() { cue("Notice", gap: 0) }
 }

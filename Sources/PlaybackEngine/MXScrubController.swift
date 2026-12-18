@@ -38,7 +38,6 @@ public final class MXScrubController: ObservableObject {
 
     private var anchorTime: TimeInterval = 0
     private var currentDuration: TimeInterval = 0
-    private var activeProfile: ScrubProfile = .standard
     private var pressStartWallTime: CFTimeInterval = 0
     private var lastFrameWallTime: CFTimeInterval = 0
     private var currentDirectionSign: Double = 1.0
@@ -49,7 +48,14 @@ public final class MXScrubController: ObservableObject {
     private var decodeLoopTask: Task<Void, Never>?
     private var shortCommitTask: Task<Void, Never>?
     private var barHideTask: Task<Void, Never>?
-    private var pendingPreviewTarget: TimeInterval?
+    private var pacer = PreviewPacer()
+    private var lastAttempt: CFTimeInterval = 0
+    private var previewHandler: PreviewSeekHandler?
+    private var pendingPreviewTarget: TimeInterval? {
+        didSet { if pendingPreviewTarget != nil { drainLatest() } }
+    }
+    public var movingBackward: Bool { currentDirectionSign < 0 }
+    public var originTime: TimeInterval { anchorTime }
     private var lastDecodedRequestTarget: TimeInterval = -.infinity
     private var sessionEpoch: UInt64 = 0
 
@@ -81,10 +87,10 @@ public final class MXScrubController: ObservableObject {
             return dir == .forward ? ">>>" : "<<<"
         case .shuttle(let gear):
             let synced = synchronizedDisplaySpeed(requested: requestedSpeed)
-            return gear >= 0 ? ">>> \(synced)x" : "<<< -\(synced)x"
+            return (gear >= 0 ? "▶▶ " : "◀◀ ") + (synced == 0 ? "…" : "\(synced)×")
         case .hold(let dir):
             let synced = synchronizedDisplaySpeed(requested: requestedSpeed)
-            return dir == .forward ? ">>> \(synced)x" : "<<< -\(synced)x"
+            return (dir == .forward ? "▶▶ " : "◀◀ ") + (synced == 0 ? "…" : "\(synced)×")
         case .touchpad:
             return synchronizedDeltaSeconds >= 0 ? ">>>" : "<<<"
         }
@@ -92,8 +98,8 @@ public final class MXScrubController: ObservableObject {
 
     private func synchronizedDisplaySpeed(requested: Double) -> Int {
         let req = max(1.0, requested)
-        if actualVisualSpeed < 0.5 {
-            return max(1, Int(req.rounded()))
+        if actualVisualSpeed < 0.5 || CACurrentMediaTime() - lastFrameWallTime > 0.65 {
+            return 0
         }
         if abs(actualVisualSpeed - req) / req <= 0.18 {
             return max(1, Int(req.rounded()))
@@ -215,7 +221,7 @@ public final class MXScrubController: ObservableObject {
             currentDuration = duration
         }
 
-        activeProfile = profile
+        if hasRenderedFrameInSession { targetTime = displayedFrameTime }
         activeMode = .hold(direction)
         isShowingBar = true
         currentDirectionSign = direction == .forward ? 1.0 : -1.0
@@ -305,6 +311,7 @@ public final class MXScrubController: ObservableObject {
         let epoch = sessionEpoch
 
         Task { @MainActor [weak self] in
+            guard self?.sessionEpoch == epoch else { return }
             await onCommit(finalTarget)
             guard let self, self.sessionEpoch == epoch, !self.isScrubbing else { return }
             if keepBarBriefly {
@@ -343,6 +350,7 @@ public final class MXScrubController: ObservableObject {
         targetTime = anchorTime
         displayedFrameTime = anchorTime
         currentDuration = max(0, duration)
+        pacer = PreviewPacer()
         lastDecodedRequestTarget = -.infinity
         actualVisualSpeed = 0
         requestedSpeed = 0
@@ -369,30 +377,11 @@ public final class MXScrubController: ObservableObject {
     }
 
     private func advanceClock(speed: Double, dt: Double, dirSign: Double) {
-        requestedSpeed = speed
-        var desired = clampTime(targetTime + speed * dt * dirSign, duration: currentDuration)
-
-        if hasRenderedFrameInSession {
-            let maxLead = max(0.8, speed * 0.45)
-            if dirSign > 0 {
-                if desired > displayedFrameTime + maxLead {
-                    desired = max(targetTime, displayedFrameTime + maxLead)
-                }
-            } else {
-                if desired < displayedFrameTime - maxLead {
-                    desired = min(targetTime, displayedFrameTime - maxLead)
-                }
-            }
-            if CACurrentMediaTime() - lastFrameWallTime > 0.65 && actualVisualSpeed > 0.5 {
-                actualVisualSpeed *= 0.88
-            }
-        }
-
-        targetTime = desired
-        let ahead = (targetTime - displayedFrameTime) * dirSign
-        if !hasRenderedFrameInSession || ahead >= -0.02 || pendingPreviewTarget == nil {
-            pendingPreviewTarget = targetTime
-        }
+        if requestedSpeed != speed { requestedSpeed = speed }
+        let desired = pacer.advance(from: targetTime, displayed: displayedFrameTime, rate: speed,
+                                    elapsed: dt, forward: dirSign > 0, duration: currentDuration)
+        if desired != targetTime { targetTime = desired }
+        pendingPreviewTarget = desired
     }
 
     private func recordRenderedFrame(actualTime: TimeInterval) {
@@ -417,66 +406,40 @@ public final class MXScrubController: ObservableObject {
     }
 
     private func startDecodeLoopIfNeeded(onPreviewFrame: @escaping PreviewSeekHandler) {
-        if decodeLoopTask != nil { return }
+        previewHandler = onPreviewFrame
+        drainLatest()
+    }
+
+    // All writers and the drain run on MainActor. A sleeping input never polls.
+    private func drainLatest() {
+        guard decodeLoopTask == nil, pendingPreviewTarget != nil,
+              isScrubbing, let handler = previewHandler else { return }
+        let epoch = sessionEpoch
         decodeLoopTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let math = ScrubMath(profile: self.activeProfile, duration: max(1, self.currentDuration))
-
-            while !Task.isCancelled && self.isScrubbing {
-                if let nextTarget = self.pendingPreviewTarget {
-                    if self.hasRenderedFrameInSession && self.activeMode != .touchpad {
-                        let isShort: Bool
-                        if case .shortStep = self.activeMode { isShort = true } else { isShort = false }
-                        if !isShort {
-                            let overshoot = (self.displayedFrameTime - nextTarget) * self.currentDirectionSign
-                            let maxHoldMedia = max(0.35, self.requestedSpeed * 0.25)
-                            if overshoot > maxHoldMedia {
-                                self.targetTime = self.clampTime(self.displayedFrameTime, duration: self.currentDuration)
-                            } else if overshoot > 0.08 {
-                                try? await Task.sleep(nanoseconds: 16_000_000)
-                                continue
-                            }
-                        }
-                    }
-
-                    var requestTarget = self.pendingPreviewTarget ?? nextTarget
-                    self.pendingPreviewTarget = nil
-
-                    if self.currentDirectionSign < 0,
-                       let gopJump = math.backwardGOPJump(displayedTime: self.displayedFrameTime, targetTime: requestTarget) {
-                        requestTarget = gopJump
-                    }
-
-                    if abs(requestTarget - self.lastDecodedRequestTarget) < 0.04 && self.hasRenderedFrameInSession {
-                        try? await Task.sleep(nanoseconds: 6_000_000)
-                        continue
-                    }
-
-                    self.lastDecodedRequestTarget = requestTarget
-                    let actualTime = await onPreviewFrame(requestTarget)
-                    guard !Task.isCancelled && self.isScrubbing else { break }
-
-                    let sanitizedTime: TimeInterval
-                    if self.hasRenderedFrameInSession {
-                        if self.currentDirectionSign > 0 && actualTime < self.displayedFrameTime - 0.05 {
-                            sanitizedTime = self.displayedFrameTime
-                        } else if self.currentDirectionSign < 0 && actualTime > self.displayedFrameTime + 0.05 {
-                            sanitizedTime = self.displayedFrameTime
-                        } else {
-                            sanitizedTime = self.clampTime(actualTime, duration: self.currentDuration)
-                        }
-                    } else {
-                        sanitizedTime = self.clampTime(actualTime, duration: self.currentDuration)
-                    }
-
-                    self.displayedFrameTime = sanitizedTime
-                    self.hasRenderedFrameInSession = true
-                    self.recordRenderedFrame(actualTime: sanitizedTime)
-                } else {
-                    try? await Task.sleep(nanoseconds: 6_000_000)
-                }
+            guard let self, epoch == self.sessionEpoch else { return }
+            defer {
+                if epoch == self.sessionEpoch { self.decodeLoopTask = nil }
             }
-            self.decodeLoopTask = nil
+            while !Task.isCancelled, self.isScrubbing, let target = self.pendingPreviewTarget {
+                self.pendingPreviewTarget = nil
+                let start = CACurrentMediaTime()
+                let direction = self.currentDirectionSign
+                if abs(target - self.lastDecodedRequestTarget) < 0.015 &&
+                    (abs(self.displayedFrameTime - target) < 0.05 || start - self.lastAttempt < 0.18) {
+                    continue
+                }
+                self.lastDecodedRequestTarget = target
+                self.lastAttempt = start
+                let actual = await handler(target)
+                guard !Task.isCancelled, self.isScrubbing, self.sessionEpoch == epoch else { break }
+                self.pacer.observe(CACurrentMediaTime() - start)
+                guard actual.isFinite, direction == self.currentDirectionSign else { continue }
+                let pts = self.clampTime(actual, duration: self.currentDuration)
+                if self.hasRenderedFrameInSession && abs(pts - self.displayedFrameTime) < 0.001 { continue }
+                self.displayedFrameTime = pts
+                self.hasRenderedFrameInSession = true
+                self.recordRenderedFrame(actualTime: pts)
+            }
         }
     }
 
@@ -487,6 +450,7 @@ public final class MXScrubController: ObservableObject {
         decodeLoopTask = nil
         shortCommitTask?.cancel()
         shortCommitTask = nil
+        previewHandler = nil
         pendingPreviewTarget = nil
     }
 
