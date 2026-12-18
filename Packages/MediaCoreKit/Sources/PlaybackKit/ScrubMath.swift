@@ -87,3 +87,27 @@ public struct ScrubMath: Sendable {
         return min(15, unit * Double(capped))
     }
 }
+
+/// Wall-time budget for a single in-flight decode and one replaceable target.
+/// All times are seconds, not frame counts; the network need not sustain the display rate.
+public struct PreviewPacer: Sendable {
+    public private(set) var latency: Double = 0.065
+    public init() {}
+
+    public mutating func observe(_ seconds: Double) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        latency += 0.25 * (min(0.35, max(0.008, seconds)) - latency)
+    }
+
+    public func advance(from target: Double, displayed: Double, rate: Double,
+                        elapsed: Double, forward: Bool, duration: Double) -> Double {
+        let sign = forward ? 1.0 : -1.0
+        let speed = max(0, rate)
+        let budget = max(1.0, speed * min(0.32, max(0.08, latency * 1.6)))
+        let step = speed * min(0.05, max(0, elapsed))
+        let lead = (target - displayed) * sign
+        // A landed keyframe ahead of the clock becomes the new anchor, not a reason to spin.
+        let next = displayed + sign * max(lead, min(budget, max(0, lead) + step))
+        return min(max(0, next), max(0, duration))
+    }
+}

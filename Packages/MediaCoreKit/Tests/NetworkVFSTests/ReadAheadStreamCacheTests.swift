@@ -108,3 +108,44 @@ extension MemorySource {
         data.subdata(in: offset..<min(data.count, offset + length))
     }
 }
+
+@Suite("Shuttle I/O")
+struct ShuttleIOTests {
+    @Test("Reverse and resume reuse the most recent interior block")
+    func warmReverse() async throws {
+        let source = MemorySource(size: 65536)
+        var config = ReadAheadCacheConfig()
+        config.chunkSize = 4096
+        config.maxProtectedEdgeBytes = 4096
+        config.readAheadChunkCount = 0
+        let cache = ReadAheadStreamCache(source: source, config: config)
+        try await cache.prepare(totalSize: 65536)
+        let first = try await cache.read(offset: 31000, length: 300)
+        for mode in [true, false] {
+            await cache.setScrubMode(mode)
+            let data = try await cache.read(offset: 31000, length: 300)
+            #expect(data == first)
+        }
+        #expect(source.readCount == 1)
+    }
+
+    @Test("Short reads across a chunk boundary preserve every byte and respect the memory limit")
+    func shortRead() async throws {
+        struct Partial: StreamChunkSource {
+            func contentLength() async throws -> Int64 { 5000 }
+            func read(offset: Int64, length: Int) async throws -> Data {
+                Data((0..<min(53, length)).map { UInt8((Int(offset) + $0) % 251) })
+            }
+        }
+        var config = ReadAheadCacheConfig()
+        config.chunkSize = 512
+        config.maxCacheBytes = 1024
+        config.readAheadChunkCount = 0
+        let cache = ReadAheadStreamCache(source: Partial(), config: config)
+        try await cache.prepare(totalSize: 5000)
+        let bytes = try await cache.read(offset: 450, length: 2200)
+        #expect(bytes == Data((450..<2650).map { UInt8($0 % 251) }))
+        let stats = await cache.statistics
+        #expect(stats.cachedBytes <= 1024)
+    }
+}

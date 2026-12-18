@@ -78,8 +78,8 @@ jobs:
           print(f"CFBundleDisplayName={display_name}")
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
-          assert display_name == "CineDeck削刮版", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.5.1" and str(build_ver) == "13", f"Unexpected version: {short_ver} ({build_ver})"
+          assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
+          assert short_ver == "0.6.0" and str(build_ver) == "14", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
@@ -87,20 +87,20 @@ jobs:
           ls -la "$APP/Frameworks"
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.5.1-IPA
+          name: CineDeckTV-Scraper-Dual-v0.6.0-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.5.1-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.6.0-Unsigned.ipa.sha256
           retention-days: 30
 
   preview-tvos-screenshots:

@@ -80,11 +80,8 @@ public actor ReadAheadStreamCache {
         scrubMode = enabled
         if enabled {
             cancelBackgroundPrefetch()
-            for key in chunks.keys where !pinnedHeadChunks.contains(key) && !pinnedTailChunks.contains(key) {
-                chunks.removeValue(forKey: key)
-                lastUse.removeValue(forKey: key)
-            }
-            recalcCachedBytes()
+            // Keep the bounded LRU warm for reverse and resume; scrub misses use a separate window.
+            lastSequentialEnd = -1
         } else {
             scrubMicroStart = -1
             scrubMicroData.removeAll(keepingCapacity: false)
@@ -97,14 +94,11 @@ public actor ReadAheadStreamCache {
         guard size > 0 else { return }
         let protect = Int64(config.protectedEdgeBytes)
         let headRange = Int64(0)..<min(size, protect)
-        var tailStart = max(0, size - protect)
-        if let moovOffset, moovLength > 0, moovOffset > size / 2 {
-            tailStart = min(tailStart, moovOffset)
-        }
+        let tailStart = max(0, size - protect)
         pinnedHeadChunks = Set(chunkIndexes(for: headRange))
         pinnedTailChunks = Set(chunkIndexes(for: tailStart..<size))
-        if let moovOffset, moovLength > 0, moovLength <= 24 * 1024 * 1024 {
-            let moovEnd = min(size, moovOffset + Int64(moovLength))
+        if let moovOffset, moovOffset >= 0, moovOffset < size, moovLength > 0, moovLength <= 24 * 1024 * 1024 {
+            let moovEnd = moovOffset + min(size - moovOffset, Int64(moovLength))
             try await prefetch(ranges: [moovOffset..<moovEnd])
         }
     }
@@ -172,7 +166,7 @@ public actor ReadAheadStreamCache {
             } else if size32 == 0 {
                 atomSize = totalSize - cursor
             }
-            if atomSize < headerLen { return nil }
+            guard atomSize >= headerLen, atomSize <= totalSize - cursor else { return nil }
             if type == "moov" {
                 return (cursor, Int(min(atomSize, Int64(Int.max))))
             }
@@ -239,7 +233,7 @@ public actor ReadAheadStreamCache {
         let data = try await source.read(offset: offset, length: fetchLen)
         statistics.bytesFetched += data.count
         let owned = Data(data)
-        if owned.count <= max(length, config.scrubBypassChunkSize) {
+        if scrubMode && owned.count <= max(length, config.scrubBypassChunkSize) {
             scrubMicroStart = offset
             scrubMicroData = owned
         }
@@ -266,7 +260,18 @@ public actor ReadAheadStreamCache {
         let task = Task<Data, Error> {
             let offset = index * Int64(chunkSize)
             let wanted = sizeSnapshot >= 0 ? min(chunkSize, Int(max(0, sizeSnapshot - offset))) : chunkSize
-            return try await sourceRef.read(offset: offset, length: wanted)
+            let first = try await sourceRef.read(offset: offset, length: wanted)
+            if first.count == wanted { return first }
+            // Never publish a truncated interior chunk: it would silently splice two offsets.
+            var bytes = Data(first.prefix(wanted))
+            while bytes.count < wanted {
+                try Task.checkCancellation()
+                let remaining = wanted - bytes.count
+                let part = try await sourceRef.read(offset: offset + Int64(bytes.count), length: remaining)
+                guard !part.isEmpty else { throw URLError(.badServerResponse) }
+                bytes.append(part.prefix(remaining))
+            }
+            return bytes
         }
         inFlightLoads[index] = task
         do {
@@ -364,7 +369,8 @@ public actor ReadAheadStreamCache {
         let pinned = pinnedHeadChunks.union(pinnedTailChunks)
         var totalCached = chunks.values.reduce(0) { $0 + $1.count }
         while totalCached > config.maxCacheBytes {
-            let candidates = lastUse.filter { !pinned.contains($0.key) }
+            let unpinned = lastUse.filter { !pinned.contains($0.key) }
+            let candidates = unpinned.isEmpty ? lastUse : unpinned
             guard let victim = candidates.min(by: { $0.value < $1.value })?.key else { break }
             let removedSize = chunks.removeValue(forKey: victim)?.count ?? 0
             lastUse.removeValue(forKey: victim)

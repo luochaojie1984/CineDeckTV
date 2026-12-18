@@ -67,3 +67,32 @@ struct ScrubMathTests {
         #expect(ScrubMath.mergedJump(shortPressCount: 9) == 15)
     }
 }
+
+@Suite("Preview pacing")
+struct PreviewPacerTests {
+    @Test("A stalled decoder cannot accumulate seconds of wall-clock debt")
+    func boundedLead() {
+        var p = PreviewPacer()
+        for _ in 0..<100 { p.observe(2) }
+        var t = 100.0
+        for _ in 0..<600 {
+            t = p.advance(from: t, displayed: 100, rate: 128, elapsed: 1.0/60, forward: true, duration: 3600)
+        }
+        #expect(t <= 141 && t > 130)
+        let reverse = p.advance(from: t, displayed: 100, rate: 2, elapsed: 0.02, forward: false, duration: 3600)
+        #expect(abs(reverse - 99.96) < 0.0001)
+    }
+
+    @Test("Latency recovers, overshoot does not stall and both endpoints clamp")
+    func boundaries() {
+        var p = PreviewPacer()
+        p.observe(.nan)
+        p.observe(0.3)
+        let slow = p.latency
+        for _ in 0..<20 { p.observe(0.01) }
+        #expect(p.latency < slow)
+        #expect(p.advance(from: 10, displayed: 16, rate: 4, elapsed: 0.02, forward: true, duration: 60) > 16)
+        #expect(p.advance(from: 0.1, displayed: 0.1, rate: 10, elapsed: 0.05, forward: false, duration: 60) == 0)
+        #expect(p.advance(from: 59.9, displayed: 59.9, rate: 10, elapsed: 0.05, forward: true, duration: 60) == 60)
+    }
+}
