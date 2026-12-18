@@ -171,9 +171,13 @@ private struct DriveDirectoryPage: View {
         currentPath == "/" || currentPath.isEmpty
     }
 
+    private var pathSegments: [String] {
+        currentPath.split(separator: "/").map(String.init)
+    }
+
     private var breadcrumb: String {
         let root = source?.sharePath ?? ""
-        let components = currentPath.split(separator: "/").map(String.init)
+        let components = pathSegments
         return ([root.isEmpty ? "/" : root] + (components.isEmpty ? ["共享目录"] : components))
             .joined(separator: "  ›  ")
     }
@@ -403,6 +407,8 @@ private struct DriveDirectoryPage: View {
                     .font(.system(size: 20, weight: .bold))
                     .foregroundStyle(isAtRoot ? TVTokens.Color.accent : TVTokens.Color.folderTint)
                 Text(isAtRoot ? "\(source.name)（共享根目录）" : (pathSegments.last ?? currentPath))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(.white.opacity(0.92))
                 Text("仅显示文件夹与可播放视频")
