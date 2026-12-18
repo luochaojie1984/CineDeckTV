@@ -24,94 +24,185 @@ public struct HomeSpotlightView: View {
         self.onSelectBonjour = onSelectBonjour
     }
 
-    public var body: some View {
-        ZStack(alignment: .top) {
-            Color(white: 0.023).ignoresSafeArea()
-            GeometryReader { geo in
-                CinemaArtwork(image: env.settings.enableMetadataDisplay ? ReelMemory.image(featured) : nil)
-                    .frame(width: geo.size.width, height: geo.size.height * 0.81)
-                    .overlay(LinearGradient(colors: [.black.opacity(0.71), .black.opacity(0.35), .clear],
-                                            startPoint: .leading, endPoint: .trailing))
-                    .mask(LinearGradient(stops: [.init(color: .white, location: 0.54),
-                                                   .init(color: .clear, location: 0.99)],
-                                         startPoint: .top, endPoint: .bottom))
+    @FocusState private var shelfFocus: String?
+    @State private var leadID: String?
+    @State private var showingDetails = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var queue: [PlaybackRecord] {
+        let available = Set(env.sources.map(\.id))
+        return Array(env.history.lazy.filter { available.contains($0.sourceID) }.prefix(14))
+    }
+
+    private var featured: PlaybackRecord? {
+        let records = queue
+        if let leadID, let chosen = records.first(where: { $0.id == leadID }) { return chosen }
+        return records.first { $0.progress < 0.97 } ?? records.first
+    }
+
+    private var shelf: [PlaybackRecord] {
+        let items = queue
+        let initial = items.first { $0.progress < 0.97 } ?? items.first
+        if items.count > 1, let initial {
+            return items.filter { $0.id != initial.id } + [initial]
+        }
+        return items
+    }
+
+    private func artwork(_ record: PlaybackRecord?) -> UIImage? {
+        guard env.settings.enableMetadataDisplay else { return nil }
+        return ReelMemory.image(record)
+    }
+
+    private func backdrop(_ record: PlaybackRecord?) -> String {
+        guard let record else { return "Shore" }
+        if env.previewScenario == .home,
+           let i = env.history.firstIndex(where: { $0.id == record.id }), i < 6 {
+            return ["Shore", "NightTrain", "Lightwell", "Fjord", "Piano", "Winter"][i]
+        }
+        let covers = ["NightTrain", "Lightwell", "Fjord", "Piano", "Winter"]
+        let index = record.path.utf8.reduce(0) { ($0 + Int($1)) % covers.count }
+        return record.id == queue.first?.id ? "Shore" : covers[index]
+    }
+
+    private func art(_ record: PlaybackRecord?) -> some View {
+        GeometryReader { geo in
+            Group {
+                if let cover = artwork(record) {
+                    Image(uiImage: cover).resizable()
+                } else {
+                    Image(backdrop(record)).resizable()
+                }
             }
-            .ignoresSafeArea()
+            .scaledToFill()
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    public var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            art(featured)
+                .id(featured?.id)
+                .transition(.opacity)
+                .animation(reduced ? nil : .easeInOut(duration: 0.45), value: featured?.id)
+                .ignoresSafeArea()
+                .overlay {
+                    LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.32), .black.opacity(0.94)],
+                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+                    LinearGradient(colors: [.black.opacity(0.61), .clear],
+                                   startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
+                }
             ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
+                VStack(alignment: .leading, spacing: 28) {
                     spotlight.focusSection()
-                    if !recent.isEmpty { recentSection.focusSection() }
+                    if !shelf.isEmpty { recentSection.focusSection() }
                     sourcesSection.focusSection()
                     if !bonjour.hosts.isEmpty || env.sources.isEmpty { bonjourSection.focusSection() }
                 }
-                .padding(.horizontal, 38)
-                .padding(.bottom, 70)
+                .padding(.horizontal, 88)
+                .padding(.bottom, 74)
+            }
+        }
+        .onChange(of: shelfFocus) { _, next in
+            if let next {
+                withAnimation(reduced ? nil : .easeInOut(duration: 0.36)) { leadID = next }
             }
         }
         .onAppear { bonjour.start() }
         .onDisappear { bonjour.stop() }
-    }
-
-    private var recent: [PlaybackRecord] {
-        let heroID = featured?.id
-        let available = Set(env.sources.map(\.id))
-        return Array(env.history.lazy.filter { $0.id != heroID && available.contains($0.sourceID) }.prefix(10))
-    }
-
-    private var featured: PlaybackRecord? {
-        guard env.settings.enableResumePlayback else { return nil }
-        return env.history.first { record in
-            record.position > 0 && record.progress < 0.97 &&
-            env.sources.contains { $0.id == record.sourceID }
+        .sheet(isPresented: $showingDetails, onDismiss: {
+            if let record = playAfterSheet { playAfterSheet = nil; onResumeRecord(record) }
+        }) {
+            if let record = featured { recordDetails(record) }
         }
     }
+
+    private func recordDetails(_ record: PlaybackRecord) -> some View {
+        HStack(spacing: 56) {
+            art(record).frame(width: 368, height: 520)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            VStack(alignment: .leading, spacing: 26) {
+                Text(CinemaName.title(record.title)).font(.system(size: 46, weight: .semibold)).lineLimit(2)
+                Text(record.path).font(.system(size: 21)).foregroundStyle(.secondary).lineLimit(3)
+                Text("\(formatClock(record.position))  /  \(formatClock(record.duration))")
+                    .font(.system(size: 24)).monospacedDigit()
+                HStack(spacing: 22) {
+                    Button("从头播放") {
+                        let restart = PlaybackRecord(sourceID: record.sourceID, path: record.path, title: record.title,
+                                                      position: 0, duration: record.duration)
+                        playAfterSheet = restart
+                        showingDetails = false
+                    }.buttonStyle(PremiereStyle())
+                    Button("返回") { showingDetails = false }.buttonStyle(PremiereStyle())
+                }
+            }
+        }
+        .padding(68)
+        .onExitCommand { showingDetails = false }
+    }
+
+    @State private var playAfterSheet: PlaybackRecord?
 
     private var spotlight: some View {
         let record = featured
-        let source = env.sources.first
-        let title = record.map { CinemaName.title($0.title) } ?? source?.name ?? "私人影院"
-        let action = record != nil ? "继续播放" : (source == nil ? "连接服务器" : "浏览片库")
-        return VStack(alignment: .leading, spacing: 20) {
-            Spacer(minLength: 8)
-            HStack(spacing: 14) {
-                Image(systemName: "play.fill").font(.system(size: 16, weight: .bold))
-                Text("CINEDECK").tracking(6).font(.system(size: 20, weight: .bold))
-            }
-            .foregroundStyle(TVTokens.Color.accent)
-            Text(title)
-                .font(.system(size: 84, weight: .bold))
-                .lineLimit(2).minimumScaleFactor(0.56)
-                .frame(maxWidth: 960, alignment: .leading)
-                .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
-            if let record {
-                HStack(spacing: 18) {
-                    TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 5)
-                        .frame(width: 216)
-                    Text("\(formatClock(record.position))   /   \(formatClock(record.duration))").monospacedDigit()
-                    Text("剩余 \(Int(max(1, record.remaining / 60))) 分钟")
+        let source = record.flatMap { current in env.sources.first { $0.id == current.sourceID } } ?? env.sources.first
+        let title = record.map { CinemaName.title($0.title) } ?? source?.name ?? "CineDeck 影院"
+        let resume = env.settings.enableResumePlayback && (record?.position ?? 0) > 0
+        let action = record != nil ? (resume ? "继续播放" : "播放") : (source == nil ? "连接服务器" : "浏览片库")
+        return VStack(alignment: .leading, spacing: 16) {
+            Spacer(minLength: 20)
+            HStack(spacing: 15) {
+                if let record {
+                    let video = VFSEntry(path: record.path, name: (record.path as NSString).lastPathComponent,
+                                         isDirectory: false, size: 0, modifiedAt: nil)
+                    VideoBadgeRow(video.badges, maxCount: 4)
+                    Text(formatClock(record.duration)).monospacedDigit()
+                } else {
+                    Text("CINEDECK").tracking(5)
+                    if let source { Text("·    \(source.kind.displayName)") }
                 }
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
+            }
+            .font(.system(size: 19, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+            Text(title)
+                .font(.system(size: 62, weight: .semibold))
+                .lineLimit(2).minimumScaleFactor(0.62)
+                .frame(maxWidth: 1010, alignment: .leading)
+            if env.previewScenario == .home && leadID == nil {
+                Text("冰岛南部冬末退潮时分，沉默的摄影师沿着黑沙滩向北独行。")
+                    .font(.system(size: 23)).foregroundStyle(.white.opacity(0.74))
             } else {
-                Text(source == nil ? "连接你的 NAS，在大屏幕上放映。" : "从共享目录中挑选今晚的电影。")
-                    .font(.system(size: 25)).foregroundStyle(.white.opacity(0.78))
+                Text(record.map { "\(source?.name ?? "")   ·   剩余 \(Int(max(1, $0.remaining / 60))) 分钟" }
+                     ?? (source == nil ? "连接局域网中的 SMB 或 WebDAV 共享。" : "在大屏幕上浏览你的私人收藏。"))
+                    .font(.system(size: 23)).foregroundStyle(.white.opacity(0.74)).lineLimit(1)
             }
-            Button {
-                if let record { onResumeRecord(record) }
-                else if let source { onOpenSource(source) }
-                else { onOpenSourcesManager() }
-            } label: {
-                Label(action, systemImage: record != nil ? "play.fill" : (source == nil ? "plus" : "folder.fill"))
+            HStack(spacing: 24) {
+                Button {
+                    if let record { onResumeRecord(record) }
+                    else if let source { onOpenSource(source) }
+                    else { onOpenSourcesManager() }
+                } label: {
+                    Label(resume ? "\(action)  ·  \(formatClock(record?.position ?? 0))" : action,
+                          systemImage: record != nil ? "play.fill" : (source == nil ? "plus" : "folder.fill"))
+                }
+                .buttonStyle(PremiereStyle())
+                .accessibilityLabel("\(action)，\(title)")
+                .accessibilityIdentifier("home.hero")
+                if record != nil {
+                    Button { showingDetails = true } label: {
+                        Label("影片信息", systemImage: "info.circle")
+                    }
+                    .buttonStyle(PremiereStyle())
+                }
             }
-            .buttonStyle(PremiereStyle())
-            .accessibilityLabel("\(action)，\(title)")
-            .accessibilityIdentifier("home.hero")
-            .padding(.top, 16)
-            Spacer(minLength: 16)
+            .padding(.top, 14)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 438)
-        .padding(.horizontal, 14)
+        .frame(height: 422)
+        .padding(.horizontal, 18)
     }
 
     private var sourcesSection: some View {
@@ -237,19 +328,34 @@ public struct HomeSpotlightView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("接着看").font(TVTokens.Typography.sectionTitle).padding(.leading, 14)
+            Text("继续观看").font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.white.opacity(0.78)).padding(.leading, 18)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 22) {
-                    ForEach(recent) { record in
+                LazyHStack(spacing: 24) {
+                    ForEach(Array(shelf.enumerated()), id: \.element.id) { i, record in
                         Button { onResumeRecord(record) } label: {
-                            ScreeningTile(record: record, image: env.settings.enableMetadataDisplay ? ReelMemory.image(record) : nil)
-                                .frame(width: 392)
+                            ZStack(alignment: .bottomLeading) {
+                                art(record)
+                                LinearGradient(colors: [.clear, .black.opacity(0.83)], startPoint: .center, endPoint: .bottom)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Text(CinemaName.title(record.title))
+                                        .font(.system(size: i == 0 ? 25 : 18, weight: .semibold)).lineLimit(2)
+                                    if i == 0 {
+                                        TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 4)
+                                        Text("剩余 \(Int(max(1, record.remaining / 60))) 分钟")
+                                            .font(.system(size: 17)).foregroundStyle(.white.opacity(0.8))
+                                    }
+                                }
+                                .padding(i == 0 ? 25 : 16)
+                            }
+                            .frame(width: i == 0 ? 512 : 192, height: 288)
                         }
-                        .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: .clear))
+                        .buttonStyle(TVCardButtonStyle(cornerRadius: 17, focusedScale: 1.05))
+                        .focused($shelfFocus, equals: record.id)
                         .onPlayPauseCommand { onResumeRecord(record) }
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 16)
+                .padding(.horizontal, 18).padding(.vertical, 21)
             }
         }
     }

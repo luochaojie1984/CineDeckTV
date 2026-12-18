@@ -176,6 +176,11 @@ jobs:
             test -s "screenshots/${screen}.png"
           done
           xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
+          SIMCTL_CHILD_CINEDECK_TOOLS_PREVIEW=1 SIMCTL_CHILD_CINEDECK_PREVIEW_SCREEN=player-hud xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper
+          sleep 4
+          xcrun simctl io "$UDID" screenshot screenshots/player-tools.png
+          test -s screenshots/player-tools.png
+          xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
           SIMCTL_CHILD_CINEDECK_CLEAN_PREVIEW=1 SIMCTL_CHILD_CINEDECK_PREVIEW_SCREEN=player-hud xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper
           sleep 4
           xcrun simctl io "$UDID" screenshot screenshots/player-clean.png

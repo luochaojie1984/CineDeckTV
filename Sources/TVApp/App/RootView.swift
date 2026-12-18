@@ -107,7 +107,7 @@ struct RootView: View {
                         selectedTab = .browser
                     }
                 )
-                .tabItem { Label("服务器", systemImage: "server.rack") }
+                .tabItem { Label("文件源", systemImage: "server.rack") }
                 .tag(MainTab.sources)
 
                 AppSettingsView()

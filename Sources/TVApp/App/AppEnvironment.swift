@@ -104,7 +104,9 @@ public final class AppEnvironment: ObservableObject {
             self.settings = initialSettings
             let demoSources = Self.makePreviewSources()
             self.sources = demoSources
-            self.history = Self.makePreviewHistory(sources: demoSources)
+            self.history = previewScenario == .home
+                ? Self.editorialFixture(source: demoSources[0])
+                : Self.makePreviewHistory(sources: demoSources)
         } else {
             self.settings = settingsStore.load()
             self.sources = sourceStore.load()
@@ -232,6 +234,15 @@ public final class AppEnvironment: ObservableObject {
             MediaSourceConfig(id: id1, name: "客厅 Synology NAS", kind: .smb, host: "nas.local", port: 445, username: "media", sharePath: "/Movies"),
             MediaSourceConfig(id: id2, name: "卧室 WebDAV 影库", kind: .webdav, host: "media-hub.local", port: 5005, username: "viewer", sharePath: "/dav/4K")
         ]
+    }
+
+    // Preview-only titles supplied with the design. Never insert demo titles into user history.
+    private static func editorialFixture(source: MediaSourceConfig) -> [PlaybackRecord] {
+        let titles = ["黑沙海岸的蓝调时刻", "夜行列车窗外的雨", "清水混凝土与光", "雾海孤舟", "黑檀琴盖上的尘埃", "雪落山道候车亭"]
+        return titles.enumerated().map { i, title in
+            PlaybackRecord(sourceID: source.id, path: "/Cinema/\(title).4K.DV.Atmos.mkv",
+                           title: title, position: i == 0 ? 2538 : 1230, duration: i == 0 ? 8040 : 4350)
+        }
     }
 
     public static func makePreviewHistory(sources: [MediaSourceConfig]) -> [PlaybackRecord] {

@@ -59,6 +59,8 @@ public struct AppSettingsView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("设置").font(.system(size: 50, weight: .bold))
                 Spacer()
+                Image("Lens").resizable().frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 Text("CINEDECK    /    0.8.0")
                     .font(.system(size: 18, weight: .semibold)).tracking(3)
                     .foregroundStyle(TVTokens.Color.tertiaryText)

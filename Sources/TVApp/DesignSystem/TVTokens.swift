@@ -45,9 +45,9 @@ public enum TVTokens {
         public static let backgroundTop = SwiftUI.Color(red: 0.066, green: 0.079, blue: 0.096)
         public static let backgroundMid = SwiftUI.Color(red: 0.035, green: 0.040, blue: 0.054)
         public static let backgroundBottom = SwiftUI.Color(red: 0.010, green: 0.012, blue: 0.020)
-        public static let accent = SwiftUI.Color(red: 0.95, green: 0.78, blue: 0.54)
+        public static let accent = SwiftUI.Color(red: 0.89, green: 0.92, blue: 0.96)
         public static let violet = SwiftUI.Color(red: 0.76, green: 0.81, blue: 0.94)
-        public static let amber = accent
+        public static let amber = SwiftUI.Color(red: 0.90, green: 0.77, blue: 0.55)
         public static let coral = SwiftUI.Color(red: 1, green: 0.55, blue: 0.46)
         public static let emerald = SwiftUI.Color(red: 0.54, green: 0.84, blue: 0.74)
         public static let indigo = SwiftUI.Color(red: 0.59, green: 0.70, blue: 0.84)
@@ -58,7 +58,7 @@ public enum TVTokens {
     }
 
     public enum Motion {
-        public static let focus = Animation.spring(response: 0.26, dampingFraction: 0.86)
+        public static let focus = Animation.spring(response: 0.32, dampingFraction: 0.83)
         public static let panel = Animation.spring(response: 0.36, dampingFraction: 0.80)
         public static let ambient = Animation.easeInOut(duration: 0.85)
     }

@@ -46,7 +46,14 @@ public struct TVCardButtonStyle: ButtonStyle {
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(.white.opacity(isFocused ? 0.97 : 0.08), lineWidth: isFocused ? 4 : 1))
                 .shadow(color: .black.opacity(isFocused ? 0.42 : 0.16), radius: isFocused ? 14 : 4, y: 6)
-                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.987 : (isFocused ? focusedScale : 1)))
+                .overlay {
+                    if isFocused && focusedScale > 1 {
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.14), .clear],
+                            startPoint: .topLeading, endPoint: .center)).allowsHitTesting(false)
+                    }
+                }
+                .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : (isFocused ? focusedScale : 1)))
+                .offset(y: !reduceMotion && isFocused && focusedScale > 1 ? -4 : 0)
                 .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
                 .onChange(of: isFocused) { _, active in if active { UISoundPlayer.focusMove() } }
                 .onChange(of: configuration.isPressed) { _, down in if down { UISoundPlayer.select() } }

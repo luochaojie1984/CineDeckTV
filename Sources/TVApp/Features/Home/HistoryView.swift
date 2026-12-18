@@ -82,7 +82,7 @@ public struct HistoryView: View {
                     .focusSection()
                 }
             }
-            .padding(.horizontal, TVTokens.Spacing.pageHorizontal)
+            .padding(.horizontal, 100)
             .padding(.vertical, 32)
         }
         .confirmationDialog("确定清空全部观看历史吗？", isPresented: $confirmClear, titleVisibility: .visible) {

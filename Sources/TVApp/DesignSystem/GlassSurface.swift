@@ -25,9 +25,11 @@ public extension View {
     func tvGlassSurface(cornerRadius: CGFloat = 24, clear: Bool = false, tint: Color? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         self.background {
-            shape.fill(Color(white: clear ? 0.13 : 0.082).opacity(clear ? 0.74 : 0.94))
-                .overlay(shape.fill((tint ?? .clear).opacity(0.22)))
-                .overlay(shape.strokeBorder(.white.opacity(0.09), lineWidth: 1))
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(Color(white: 0.052).opacity(clear ? 0.52 : 0.76)))
+                .overlay(shape.fill((tint ?? .clear).opacity(0.14)))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.08)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
         }
     }
 

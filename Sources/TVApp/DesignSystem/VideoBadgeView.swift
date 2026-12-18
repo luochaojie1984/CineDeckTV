@@ -9,31 +9,12 @@ public struct VideoBadgeView: View {
     }
 
     public var body: some View {
-        Text(text)
-            .font(.system(size: 16, weight: .heavy, design: .rounded))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(
-                LinearGradient(
-                    colors: [badgeTint.opacity(0.32), badgeTint.opacity(0.14)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: Capsule()
-            )
-            .overlay(Capsule().strokeBorder(badgeTint.opacity(0.72), lineWidth: 1))
-            .foregroundStyle(Color.white.opacity(0.95))
-    }
-
-    private var badgeTint: Color {
-        switch text {
-        case "4K", "HDR10", "HDR10+", "DV": return TVTokens.Color.amber
-        case "HEVC", "AV1", "H.264": return TVTokens.Color.accent
-        case "Atmos", "TrueHD", "DTS": return TVTokens.Color.violet
-        default: return Color.white.opacity(0.65)
-        }
+        Text(text == "DV" ? "DOLBY VISION" : text.uppercased())
+            .font(.system(size: 15, weight: .semibold)).tracking(0.6)
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 8).padding(.vertical, 3)
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.48)))
+            .foregroundStyle(.white.opacity(0.92))
     }
 }
 

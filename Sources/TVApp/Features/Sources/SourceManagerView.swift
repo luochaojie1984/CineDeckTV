@@ -11,6 +11,8 @@ public struct SourceManagerView: View {
 
     @State private var editingConfig: MediaSourceConfig?
     @State private var isCreatingNew = false
+    @FocusState private var sourceFocus: UUID?
+    @State private var inspectedID: UUID?
     @State private var pendingRemoval: MediaSourceConfig?
     @State private var speedTestSource: MediaSourceConfig?
 
@@ -59,20 +61,42 @@ public struct SourceManagerView: View {
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
                     .focusSection()
                 } else {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 26), count: 2),
-                        spacing: 26
-                    ) {
-                        ForEach(env.sources) { src in
-                            sourceCard(src)
+                    HStack(alignment: .top, spacing: 42) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("媒体源").font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(.secondary).padding(.leading, 16)
+                            ScrollView {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(env.sources) { item in
+                                        Button { onOpenSource(item) } label: {
+                                            HStack(spacing: 16) {
+                                                Image(systemName: item.kind == .smb ? "server.rack" : "globe")
+                                                Text(item.name).lineLimit(1)
+                                                Spacer(minLength: 8)
+                                                Image(systemName: "chevron.right").font(.system(size: 15))
+                                            }
+                                            .font(.system(size: 24, weight: .medium))
+                                            .padding(.horizontal, 22).padding(.vertical, 20)
+                                        }
+                                        .buttonStyle(TVPlayerOptionButtonStyle(isSelected: inspectedID == item.id, cornerRadius: 16))
+                                        .focused($sourceFocus, equals: item.id)
+                                    }
+                                }.padding(10)
+                            }
+                        }
+                        .frame(width: 430, height: 534)
+                        .focusSection()
+                        Divider().frame(height: 534)
+                        if let current = env.sources.first(where: { $0.id == inspectedID }) ?? env.sources.first {
+                            sourceCard(current)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
-                    .focusSection()
+                    .onChange(of: sourceFocus) { _, next in
+                        if let next { inspectedID = next }
+                    }
                 }
             }
-            .padding(.horizontal, TVTokens.Spacing.pageHorizontal)
+            .padding(.horizontal, 100)
             .padding(.vertical, 32)
         }
         .onAppear { applyPrefillIfNeeded() }
@@ -142,9 +166,13 @@ public struct SourceManagerView: View {
                     .lineLimit(1).truncationMode(.middle)
                     .font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.78))
             }
-            .padding(30).frame(height: 225)
+            .padding(42).frame(height: 394)
             .background {
-                CinemaArtwork(tile: src.kind == .smb ? 3 : 1)
+                GeometryReader { geo in
+                    Image(src.kind == .smb ? "NightTrain" : "Shore")
+                        .resizable().scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                }
                     .overlay(LinearGradient(colors: [.black.opacity(0.38), .black.opacity(0.80)],
                                             startPoint: .top, endPoint: .bottom))
             }

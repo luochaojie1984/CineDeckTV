@@ -229,7 +229,7 @@ public struct PlayerScreenView: View {
                         Spacer()
                     }
                     .padding(.horizontal, 40)
-                    .padding(.top, 26)
+                    .padding(.top, showHUD ? 100 : 26)
                     Spacer()
                 }
                 .allowsHitTesting(false)
@@ -246,7 +246,7 @@ public struct PlayerScreenView: View {
                             .tvGlassSurface(cornerRadius: TVTokens.Radius.capsule)
                     }
                     .padding(.trailing, 40)
-                    .padding(.top, 28)
+                    .padding(.top, showHUD ? 100 : 28)
                     Spacer()
                 }
                 .allowsHitTesting(false)
@@ -267,6 +267,8 @@ public struct PlayerScreenView: View {
             // 播放控制栏 + 贴底设置面板：贴紧 1080p 真实底边且实时测量占用高度作为字幕虚拟底边
             if showHUD && !hasBlockingOverlay {
                 LinearGradient(stops: [
+                    .init(color: .black.opacity(0.72), location: 0),
+                    .init(color: .clear, location: 0.25),
                     .init(color: .clear, location: 0.52),
                     .init(color: .black.opacity(0.70), location: 0.82),
                     .init(color: .black.opacity(0.94), location: 1)
@@ -274,6 +276,9 @@ public struct PlayerScreenView: View {
                 .ignoresSafeArea().allowsHitTesting(false)
                 .transition(.opacity)
                 VStack(spacing: 0) {
+                    topTransportTools
+                        .disabled(activeDrawer != nil)
+                        .accessibilityHidden(activeDrawer != nil)
                     Spacer(minLength: 0)
                     VStack(spacing: 12) {
                         if activeDrawer != nil {
@@ -412,7 +417,7 @@ public struct PlayerScreenView: View {
                 let clean = ProcessInfo.processInfo.environment["CINEDECK_CLEAN_PREVIEW"] == "1"
                 showHUD = !clean
                 showTechStats = false
-                activeDrawer = clean ? nil : .subtitles
+                activeDrawer = clean || ProcessInfo.processInfo.environment["CINEDECK_TOOLS_PREVIEW"] == "1" ? nil : .subtitles
                 return
             }
             UIApplication.shared.isIdleTimerDisabled = true
@@ -1271,7 +1276,7 @@ public struct PlayerScreenView: View {
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.capsule)
             }
             .padding(.trailing, 40)
-            .padding(.top, 28)
+            .padding(.top, showHUD ? 100 : 28)
             Spacer()
         }
     }
@@ -1297,47 +1302,21 @@ public struct PlayerScreenView: View {
         .focused($hudFocus, equals: forward ? .skipAhead : .skipBack)
     }
 
-    private var floatingTransportHUD: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .center, spacing: 14) {
-                Text(CinemaName.title(activeEntry.name))
-                    .font(.system(size: 38, weight: .bold))
-                    .lineLimit(1)
-
-                VideoBadgeRow(activeEntry.badges, maxCount: 4)
-
-                Spacer(minLength: 12)
-
-                Text(previewOpenHUD ? "01:08:40 / 02:49:00" : "\(formatTime(coordinator.currentTime)) / \(formatTime(coordinator.duration))")
-                    .font(.system(size: 23, weight: .medium, design: .rounded))
-                    .lineLimit(1).layoutPriority(1)
-                    .foregroundStyle(TVTokens.Color.secondaryText)
-            }
-
-            TVProgressBar(
-                progress: previewOpenHUD ? (4120.0 / 10140.0) : (coordinator.currentTime / max(1, coordinator.duration)),
-                tint: Color(cdHex: env.settings.scrubBarColorHex),
-                secondaryTint: Color(cdHex: env.settings.scrubBarColorHex),
-                height: 6
-            )
-
-            HStack(spacing: 12) {
-                skipButton(forward: false)
+    private var topTransportTools: some View {
+        HStack(spacing: 15) {
                 Button {
-                    togglePlayPause()
-                    scheduleHUDAutoHide()
+                    dismissPlayer()
                 } label: {
-                    Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 26, weight: .bold))
-                        .frame(width: 62, height: 62)
-                        .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
+                    Image(systemName: "chevron.left").accessibilityLabel("退出播放")
+                        .font(.system(size: 20, weight: .bold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 11)
                 }
-                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
-                .focused($hudFocus, equals: .playPause)
-                .accessibilityIdentifier("hud.playPause")
-                skipButton(forward: true)
-                Spacer(minLength: 28)
-
+                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.coral, cornerRadius: 999))
+                .focused($hudFocus, equals: .exit)
+                .accessibilityIdentifier("hud.exit")
+                Spacer()
                 Button {
                     hudAutoHideTask?.cancel()
                     let nextDrawer: ActivePlayerDrawer? = (activeDrawer == .decodeAndEngine ? nil : .decodeAndEngine)
@@ -1421,32 +1400,63 @@ public struct PlayerScreenView: View {
                 .focused($hudFocus, equals: .stats)
                 .accessibilityIdentifier("hud.stats")
 
-                Divider().frame(height: 25).padding(.horizontal, 7)
+        }
+        .focusSection()
+        .padding(.horizontal, 42)
+        .padding(.top, 22)
+        .shadow(color: .black.opacity(0.46), radius: 4)
+    }
 
-                Button {
-                    dismissPlayer()
-                } label: {
-                    Label("退出", systemImage: "xmark")
-                        .font(.system(size: 20, weight: .bold))
+    private var floatingTransportHUD: some View {
+        let time = previewOpenHUD ? 4120.0 : coordinator.currentTime
+        let total = previewOpenHUD ? 10140.0 : coordinator.duration
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 18) {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(CinemaName.title(activeEntry.name))
+                        .font(.system(size: 37, weight: .semibold))
                         .lineLimit(1)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 11)
+                    HStack(spacing: 15) {
+                        VideoBadgeRow(activeEntry.badges, maxCount: 3)
+                        Text(previewOpenHUD ? "KSPlayer" : coordinator.activeEngine.displayName)
+                            .font(.system(size: 18)).foregroundStyle(.white.opacity(0.65))
+                    }
                 }
-                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.coral, cornerRadius: 999))
-                .focused($hudFocus, equals: .exit)
-                .accessibilityIdentifier("hud.exit")
+                Spacer(minLength: 30)
+                skipButton(forward: false)
+                Button {
+                    togglePlayPause()
+                    scheduleHUDAutoHide()
+                } label: {
+                    Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 26, weight: .bold))
+                        .frame(width: 62, height: 62)
+                        .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
+                }
+                .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
+                .focused($hudFocus, equals: .playPause)
+                .accessibilityIdentifier("hud.playPause")
+                skipButton(forward: true)
             }
             .focusSection()
+            TVProgressBar(progress: time / max(total, 1),
+                          tint: Color(cdHex: env.settings.scrubBarColorHex),
+                          secondaryTint: Color(cdHex: env.settings.scrubBarColorHex), height: 5)
+                .padding(.top, 10)
+            HStack {
+                Text(formatTime(time))
+                Spacer()
+                Text("−" + formatTime(max(0, total - time)))
+            }
+            .monospacedDigit().font(.system(size: 20, weight: .medium))
+            .foregroundStyle(.white.opacity(0.76))
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 12).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .shadow(color: .black.opacity(0.44), radius: 5, y: 2)
         .defaultFocus($hudFocus, .playPause)
         .onAppear {
-            if !previewOpenHUD && activeDrawer == nil {
-                claimHUDFocus(.playPause)
-            }
+            if !previewOpenHUD && activeDrawer == nil { claimHUDFocus(.playPause) }
         }
     }
 
