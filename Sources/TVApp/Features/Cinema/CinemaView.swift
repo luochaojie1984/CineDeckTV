@@ -44,6 +44,7 @@ private final class TheaterModel: ObservableObject {
     private struct Snapshot: Codable {
         let date: Date
         let page: CinemaPage
+        let matchedOnly: Bool?
     }
 
     func start(preview: Bool) {
@@ -63,9 +64,9 @@ private final class TheaterModel: ObservableObject {
             paired = true
             client = connected
             if let cache, let data = try? Data(contentsOf: cache), data.count < 4_000_000,
-               let saved = try? JSONDecoder().decode(Snapshot.self, from: data),
+               let saved = try? JSONDecoder().decode(Snapshot.self, from: data), saved.matchedOnly == true,
                (0...86_400).contains(Date().timeIntervalSince(saved.date)) {
-                page = saved.page
+                page = saved.page.matchedOnly(total: saved.page.total)
                 cachedList = true
             }
             requestPage()
@@ -87,7 +88,7 @@ private final class TheaterModel: ObservableObject {
             let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let service = try CinemaService(code: code)
             let first: CinemaPage
-            do { first = try await service.request("library") }
+            do { first = try await service.cinemaPage() }
             catch { service.session.invalidateAndCancel(); throw error }
             guard !Task.isCancelled, generation == ticket else {
                 service.session.invalidateAndCancel()
@@ -111,7 +112,7 @@ private final class TheaterModel: ObservableObject {
         }
     }
     private func save(_ result: CinemaPage) {
-        guard let cache, let data = try? JSONEncoder().encode(Snapshot(date: Date(), page: result)),
+        guard let cache, let data = try? JSONEncoder().encode(Snapshot(date: Date(), page: result, matchedOnly: true)),
               data.count < 4_000_000 else { return }
         Self.writes.async { try? data.write(to: cache, options: .atomic) }
     }
@@ -135,6 +136,7 @@ private final class TheaterModel: ObservableObject {
         let ticket = UUID()
         generation = ticket
         let requestedFilters = filters
+        let knownCount = allowCached && displayedFilters == filters ? page?.total : nil
         var query = requestedFilters
         query["offset"] = String(start)
         let key = query.keys.sorted().map { name -> String in
@@ -152,7 +154,7 @@ private final class TheaterModel: ObservableObject {
         message = ""
         task = Task { [weak self] in
             do {
-                let result: CinemaPage = try await client.request("library", query)
+                let result = try await client.cinemaPage(query, knownTotal: knownCount)
                 guard let self, self.generation == ticket, !Task.isCancelled else { return }
                 if start > 0 && result.items.isEmpty {
                     self.requestPage(0, notice: "片库已更新，已返回第一页")
@@ -204,7 +206,8 @@ private final class TheaterModel: ObservableObject {
                     guard !Task.isCancelled else { return }
                     if ticket == commandID {
                         let finished = (job?.queued ?? 0) > 0 && next.queued == 0
-                        let updated = job?.state == "running" && next.state == "done"
+                        let updated = (job?.state == "running" && next.state == "done")
+                            || (job != nil && job?.enriched != next.enriched && next.state != "running")
                         let reconnect = statusUnavailable && pageFailed
                         job = next; statusUnavailable = false
                         if !pageFailed { retry = 0 }
@@ -364,27 +367,16 @@ struct CinemaView: View {
                 }
                 .accessibilityIdentifier("cinema.pages")
             }
-            if let group = model.filters["queue"] {
-                Text(group == "review" ? "待核对" : group == "pending" ? "待处理" : "失败")
-                    .lineLimit(1).foregroundStyle(TVTokens.Color.accent)
-            }
             Text(model.message.isEmpty ? (model.statusUnavailable ? "进度暂不可用 · 正在重连" : model.job?.progress ?? "") : model.message)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78).foregroundStyle(TVTokens.Color.accent)
             Spacer()
             Menu {
                 if model.job?.enabled == true {
-                    Button("查看待核对") { applyQueue("review") }
-                    Button("查看失败") { applyQueue("failed") }
-                    Button("查看待处理") { applyQueue("pending") }
-                    if (model.job?.excluded ?? 0) > 0 {
-                        Button("查看已过滤短片") {
-                            search = ""; model.filters = ["edition":"已过滤短片"]; model.requestPage()
-                        }
-                    }
                     if (model.job?.failed ?? 0) > 0 {
                         Button("仅重试失败项") { Task { await model.sync("retry") } }
                     }
                 }
+                Button("刷新已匹配影片") { model.requestPage(model.offset) }
                 if !preview { Button("解除配对", role: .destructive) { confirmForget = true } }
             } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("影院选项") }
                 .accessibilityIdentifier("cinema.options")
@@ -417,7 +409,7 @@ struct CinemaView: View {
                     }
                 }.padding(14).focusSection()
                 if let page = model.page {
-                    if page.items.isEmpty { Text("没有匹配的影片").padding(48) }
+                    if page.items.isEmpty { Text("没有匹配的影片，可在极简模式中按目录浏览").padding(48) }
                     HStack(spacing: 24) {
                         if model.offset > 0 {
                             Button("上一页") { model.requestPage(max(0, model.offset - 60), allowCached: true) }.buttonStyle(PremiereStyle())
@@ -434,14 +426,8 @@ struct CinemaView: View {
             }
         }
     }
-    private func applyQueue(_ name: String) {
-        search = ""
-        model.filters = ["queue":name]
-        model.requestPage()
-    }
     private func apply(_ key: String, _ value: String) {
         let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if key == "edition" && clean == "已过滤短片" { model.filters = [:]; search = "" }
         model.filters[key] = clean.isEmpty ? nil : clean
         model.requestPage()
     }

@@ -75,8 +75,7 @@ struct CinemaJob: Decodable, Sendable {
         case "worker": phase = "任务中断 · 自动重试"
         default: phase = canPause ? "后台补齐" : (state == "running" ? "检查新增" : "自动增量")
         }
-        let hidden = (excluded ?? 0) > 0 ? "  ·  已过滤 \(excluded ?? 0)" : ""
-        return "\(paused == true ? "已暂停" : phase)  \(completed ?? 0)/\(total)  ·  匹配 \(enriched ?? 0)  ·  待核对 \(review ?? 0)  ·  失败 \(failed ?? 0)" + hidden
+        return "\(paused == true ? "已暂停" : phase)  \(completed ?? 0)/\(total)  ·  仅显示已匹配影片"
     }
 }
 
@@ -156,5 +155,76 @@ struct CinemaService: Sendable {
         case 503: throw CinemaFailure.mount
         default: throw CinemaFailure.offline
         }
+    }
+}
+
+extension CinemaFilm {
+    // Server r4 does not return quality. A recognized filename alone isn't a match.
+    var hasCinemaMetadata: Bool {
+        func nonempty(_ s: String) -> Bool {
+            !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !versions.isEmpty, nonempty(title), nonempty(number) else { return false }
+        return nonempty(year) || nonempty(poster) || nonempty(plot)
+            || actors.contains(where: nonempty) || genres.contains(where: nonempty)
+    }
+}
+
+extension CinemaPage {
+    func matchedOnly(total count: Int) -> CinemaPage {
+        var choices = facets
+        choices["edition"] = (choices["edition"] ?? []).filter { $0 != "已过滤短片" }
+        let visible = items.filter(\.hasCinemaMetadata)
+        return CinemaPage(host: host, share: share, total: max(count, visible.count),
+                          items: visible, facets: choices)
+    }
+}
+
+extension CinemaService {
+    // r4 sorts quality>0 first, including in searches. Count that prefix, never
+    // offer jumps to the unclassified tail. No media or directory requests.
+    func cinemaPage(_ query: [String: String] = [:], knownTotal: Int? = nil) async throws -> CinemaPage {
+        let raw: CinemaPage = try await request("library", query)
+        try Task.checkCancellation()
+        let offset = Int(query["offset"] ?? "0") ?? 0
+        let count = raw.items.filter(\.hasCinemaMetadata).count
+        let end = offset + count
+        if count < 60 || end >= raw.total {
+            return raw.matchedOnly(total: end)
+        }
+        if let knownTotal, (end...raw.total).contains(knownTotal) {
+            return raw.matchedOnly(total: knownTotal)
+        }
+        if query["actor"] != nil || query["genre"] != nil || query["year"] != nil {
+            // Unmatched entries have none of these fields in the r4 index.
+            return raw.matchedOnly(total: raw.total)
+        }
+        if query.keys.allSatisfy({ $0 == "offset" }),
+           let state: CinemaJob = try? await request("status"),
+           let waiting = state.queued, let failed = state.failed, let review = state.review,
+           state.enabled == true, [waiting, failed, review].allSatisfy({ (0...raw.total).contains($0) }) {
+            // "enriched" counts just backlog entries, excluding older imports.
+            let matched = raw.total - waiting - failed - review
+            if matched >= end { return raw.matchedOnly(total: matched) }
+        }
+        // Filtered queries don't have queue totals. Binary search by page,
+        // rather than downloading all results or counting raw filenames.
+        var lower = end
+        var upper = min(raw.total, 1_000_000)
+        while lower < upper {
+            try Task.checkCancellation()
+            let start = lower + ((upper - lower - 1) / 120) * 60
+            var probe = query
+            probe["offset"] = String(start)
+            let sample: CinemaPage = try await request("library", probe)
+            guard sample.total == raw.total, sample.host == raw.host, sample.share == raw.share else {
+                throw CinemaFailure.offline
+            }
+            let found = sample.items.filter(\.hasCinemaMetadata).count
+            if found == 0 { upper = start }
+            else if found < 60 { return raw.matchedOnly(total: start + found) }
+            else { lower = start + found }
+        }
+        return raw.matchedOnly(total: lower)
     }
 }
