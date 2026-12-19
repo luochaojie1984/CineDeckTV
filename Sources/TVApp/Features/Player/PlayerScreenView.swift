@@ -43,6 +43,8 @@ public struct PlayerScreenView: View {
     @State private var externalSubtitles: [SubtitleCandidate] = []
     @State private var activeExternalSubPath: String?
     @State private var activeExternalLocalURL: URL?
+    @State private var subtitleRequest = UUID()
+    @State private var nativeExternalActive = false
     @State private var activeEmbeddedSubID: Int32?
     @State private var activeAudioTrackID: Int32?
     @State private var overlayCues: [SubtitleCue] = []
@@ -106,11 +108,7 @@ public struct PlayerScreenView: View {
     }
 
     private var shouldRenderCustomSubtitleOverlay: Bool {
-        guard !overlayCues.isEmpty else { return false }
-        if coordinator.activeEngine != .fsplayer {
-            return true
-        }
-        return subtitleStyle.forceCustomStyle
+        !overlayCues.isEmpty && !(coordinator.activeEngine == .fsplayer && nativeExternalActive)
     }
 
     private var subtitleVirtualBottomFloor: CGFloat {
@@ -147,7 +145,7 @@ public struct PlayerScreenView: View {
                 )
             } else if !previewOpenHUD && shouldShowSubtitleOverlayLayer {
                 SubtitleOverlayView(
-                    cues: overlayCues,
+                    cues: shouldRenderCustomSubtitleOverlay ? overlayCues : [],
                     currentTime: coordinator.currentTime,
                     style: subtitleStyle,
                     virtualBottomFloor: subtitleVirtualBottomFloor,
@@ -292,20 +290,18 @@ public struct PlayerScreenView: View {
                                 style: $subtitleStyle,
                                 showTechStats: $showTechStats,
                                 onSelectExternalSubtitle: { candidate in
-                                    Task { await activateExternalSubtitle(candidate) }
+                                    let token = UUID()
+                                    subtitleRequest = token
+                                    Task { await activateExternalSubtitle(candidate, token: token) }
                                 },
                                 onSelectEmbeddedSubtitle: { id in
-                                    activeExternalSubPath = nil
-                                    activeExternalLocalURL = nil
-                                    overlayCues = []
+                                    clearExternalSelection()
                                     activeEmbeddedSubID = id
                                     coordinator.selectSubtitleTrack(id)
                                 },
                                 onDisableSubtitle: {
-                                    activeExternalSubPath = nil
-                                    activeExternalLocalURL = nil
+                                    clearExternalSelection()
                                     activeEmbeddedSubID = nil
-                                    overlayCues = []
                                     coordinator.disableEmbeddedSubtitle()
                                 },
                                 onSelectAudioTrack: { id in
@@ -346,7 +342,7 @@ public struct PlayerScreenView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     .padding(.horizontal, 40)
-                    .padding(.bottom, 72)
+                        .padding(.bottom, 20)
                     .background(
                         GeometryReader { geo in
                             Color.clear.preference(key: BottomDockHeightPreferenceKey.self, value: geo.size.height)
@@ -372,13 +368,8 @@ public struct PlayerScreenView: View {
         }
         .onChange(of: subtitleStyle) { oldStyle, newStyle in
             coordinator.applySubtitleStyle(newStyle)
-            if coordinator.activeEngine == .fsplayer && oldStyle.forceCustomStyle != newStyle.forceCustomStyle {
-                if newStyle.forceCustomStyle {
-                    coordinator.disableEmbeddedSubtitle()
-                } else if let localURL = activeExternalLocalURL {
-                    _ = coordinator.loadExternalSubtitle(localFileURL: localURL)
-                    coordinator.applySubtitleStyle(newStyle)
-                }
+            if oldStyle.forceCustomStyle != newStyle.forceCustomStyle {
+                routeExternalSubtitle(style: newStyle)
             }
             var copy = env.settings
             copy.subtitleStyle = newStyle
@@ -543,10 +534,7 @@ public struct PlayerScreenView: View {
         )
         coordinator.applySubtitleStyle(subtitleStyle)
         if wasPaused { coordinator.pause() }
-        if activeExternalLocalURL != nil && targetEngine != .fsplayer { coordinator.disableEmbeddedSubtitle() }
-        if targetEngine == .fsplayer, !subtitleStyle.forceCustomStyle, let localURL = activeExternalLocalURL {
-            _ = coordinator.loadExternalSubtitle(localFileURL: localURL)
-        }
+        routeExternalSubtitle(style: subtitleStyle)
     }
 
     private func toggleDecodeLive(hardware: Bool) {
@@ -603,6 +591,10 @@ public struct PlayerScreenView: View {
         scrub.cancelAll()
         nextEpisodeEntry = nil
         currentEntry = item
+        clearExternalSelection()
+        activeEmbeddedSubID = nil
+        externalSubtitles = []
+        let autoSubtitleRequest = subtitleRequest
         errorMessage = nil
         didScheduleScrubWarmup = false
         appendSmokeStatus("start-playback")
@@ -724,7 +716,7 @@ public struct PlayerScreenView: View {
             }
 
             startBackgroundPollers(item: item)
-            await loadExternalSubtitles(provider: provider, videoEntry: item)
+            await loadExternalSubtitles(provider: provider, videoEntry: item, token: autoSubtitleRequest)
             await resolveNextEpisode(provider: provider, currentItem: item)
         } catch {
             if !didDismiss {
@@ -773,45 +765,65 @@ public struct PlayerScreenView: View {
         }
     }
 
-    private func loadExternalSubtitles(provider: any VFSProvider, videoEntry: VFSEntry) async {
+    private func clearExternalSelection() {
+        subtitleRequest = UUID()
+        nativeExternalActive = false
+        activeExternalSubPath = nil
+        activeExternalLocalURL = nil
+        overlayCues = []
+    }
+
+    private func routeExternalSubtitle(style: SubtitleStyleConfig) {
+        guard let url = activeExternalLocalURL else { return }
+        nativeExternalActive = coordinator.activeEngine == .fsplayer && !style.forceCustomStyle
+            && coordinator.loadExternalSubtitle(localFileURL: url)
+        if nativeExternalActive {
+            coordinator.applySubtitleStyle(style)
+        } else {
+            coordinator.disableEmbeddedSubtitle()
+        }
+    }
+
+    private func loadExternalSubtitles(provider: any VFSProvider, videoEntry: VFSEntry, token: UUID) async {
         guard let paths = try? await provider.scanSubtitles(forVideoPath: videoEntry.path, directories: env.settings.externalSubtitleDirectories) else {
             return
         }
         let candidates = paths.map { SubtitleCandidate(fileName: ($0 as NSString).lastPathComponent, path: $0) }
         let ranked = SubtitleMatcher.rank(videoName: videoEntry.name, candidates: candidates)
+        guard !didDismiss, !Task.isCancelled, activeEntry.path == videoEntry.path else { return }
         externalSubtitles = ranked
-        if env.settings.preferSimplifiedChineseSubtitle, let best = ranked.first {
-            await activateExternalSubtitle(best)
+        if token == subtitleRequest, env.settings.preferSimplifiedChineseSubtitle, let best = ranked.first {
+            await activateExternalSubtitle(best, token: token)
         }
     }
 
-    private func activateExternalSubtitle(_ candidate: SubtitleCandidate) async {
+    private func activateExternalSubtitle(_ candidate: SubtitleCandidate, token: UUID) async {
+        guard token == subtitleRequest else { return }
         do {
             let provider = try await env.provider(for: source)
             let raw = try await provider.read(path: candidate.path, offset: 0, length: 8 * 1024 * 1024)
+            guard token == subtitleRequest, !Task.isCancelled, !didDismiss else { return }
             let decoded = SubtitleEncodingDetector.detect(raw)
-            let utf8Data = Data(decoded.text.utf8)
+            let clean = decoded.text.replacingOccurrences(of: "\u{FEFF}", with: "")
+                .replacingOccurrences(of: "\u{0000}", with: "")
+            let utf8Data = Data(clean.utf8)
 
             let baseDir = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
                            ?? URL(fileURLWithPath: NSTemporaryDirectory()))
                 .appendingPathComponent("CineDeckTV/Subtitles", isDirectory: true)
             try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
             let ext = (candidate.fileName as NSString).pathExtension.lowercased()
-            let safeName = "\(abs(candidate.path.hashValue)).\(ext.isEmpty ? "srt" : ext)"
+            let safeName = "\(UInt(bitPattern: candidate.path.hashValue)).\(ext.isEmpty ? "srt" : ext)"
             let localURL = baseDir.appendingPathComponent(safeName)
             try utf8Data.write(to: localURL, options: .atomic)
 
             activeExternalSubPath = candidate.path
             activeExternalLocalURL = localURL
             activeEmbeddedSubID = nil
-            overlayCues = SubtitleParser.parse(text: decoded.text, fileExtension: ext)
-            if coordinator.activeEngine == .fsplayer && !subtitleStyle.forceCustomStyle {
-                _ = coordinator.loadExternalSubtitle(localFileURL: localURL)
-            } else {
-                coordinator.disableEmbeddedSubtitle()
-            }
-            coordinator.applySubtitleStyle(subtitleStyle)
+            overlayCues = SubtitleParser.parse(text: clean, fileExtension: ext)
+            routeExternalSubtitle(style: subtitleStyle)
         } catch {
+            guard token == subtitleRequest, !Task.isCancelled, !didDismiss else { return }
             errorMessage = "加载外挂字幕失败：\(error.localizedDescription)"
         }
     }
@@ -1191,7 +1203,9 @@ public struct PlayerScreenView: View {
     // MARK: - 贴底视觉组件
 
     private var previewCinemaBackdrop: some View {
-        CinemaArtwork().ignoresSafeArea()
+        // Contrast chart for the remote/screenshot fixture; never used as movie artwork.
+        LinearGradient(colors: [.black, Color(white: 0.07), Color(white: 0.76)],
+                       startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
     }
 
     private var compactBottomScrubBar: some View {
@@ -1234,22 +1248,7 @@ public struct PlayerScreenView: View {
                 Text(formatTime(displayTime))
                     .font(.system(size: 22, weight: .bold, design: .monospaced))
 
-                GeometryReader { proxy in
-                    let fillWidth = max(0, proxy.size.width * ratio)
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.22))
-                        Capsule()
-                            .fill(LinearGradient(colors: [barColor, barColor.opacity(0.65)], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: fillWidth)
-                            .shadow(color: barColor.opacity(0.55), radius: 5)
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(Color.white)
-                            .frame(width: 3, height: 11)
-                            .offset(x: max(0, min(proxy.size.width - 3, fillWidth - 1.5)))
-                    }
-                }
-                .frame(width: 510, height: 8)
+                Spacer(minLength: 18)
 
                 Label("返回键取消", systemImage: "chevron.backward.circle")
                     .font(TVTokens.Typography.tertiary)
@@ -1257,12 +1256,15 @@ public struct PlayerScreenView: View {
                     .font(.system(size: 19, weight: .medium, design: .monospaced))
                     .foregroundStyle(TVTokens.Color.secondaryText)
             }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 13)
-            .tvGlassSurface(cornerRadius: TVTokens.Radius.capsule, clear: false)
-            .padding(.bottom, 72)
+            .lineLimit(1).minimumScaleFactor(0.78)
+            .shadow(color: .black, radius: 3, y: 1)
+            .padding(.bottom, 24)
+            TVProgressBar(progress: ratio, tint: barColor, secondaryTint: barColor, height: 10)
+                .padding(.bottom, 20)
         }
+        .padding(.horizontal, 52)
         .ignoresSafeArea(.container, edges: .bottom)
+        .allowsHitTesting(false)
     }
 
     private var resumePill: some View {
@@ -1413,7 +1415,7 @@ public struct PlayerScreenView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 18) {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(CinemaName.title(activeEntry.name))
+                    Text(TVTitleFormatter.cleanDisplayTitle(activeEntry.name))
                         .font(.system(size: 37, weight: .semibold))
                         .lineLimit(1)
                     HStack(spacing: 15) {
@@ -1439,10 +1441,6 @@ public struct PlayerScreenView: View {
                 skipButton(forward: true)
             }
             .focusSection()
-            TVProgressBar(progress: time / max(total, 1),
-                          tint: Color(cdHex: env.settings.scrubBarColorHex),
-                          secondaryTint: Color(cdHex: env.settings.scrubBarColorHex), height: 5)
-                .padding(.top, 10)
             HStack {
                 Text(formatTime(time))
                 Spacer()
@@ -1450,8 +1448,12 @@ public struct PlayerScreenView: View {
             }
             .monospacedDigit().font(.system(size: 20, weight: .medium))
             .foregroundStyle(.white.opacity(0.76))
+            .padding(.bottom, 18)
+            TVProgressBar(progress: time / max(total, 1),
+                          tint: Color(cdHex: env.settings.scrubBarColorHex),
+                          secondaryTint: Color(cdHex: env.settings.scrubBarColorHex), height: 10)
         }
-        .padding(.horizontal, 12).padding(.vertical, 12)
+        .padding(.horizontal, 12).padding(.top, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .shadow(color: .black.opacity(0.44), radius: 5, y: 2)
         .defaultFocus($hudFocus, .playPause)

@@ -51,6 +51,26 @@ final class RemoteTests: XCTestCase {
     }
 
     @MainActor
+    func testLibraryFocus() {
+        let app = open("browser-list")
+        let remote = XCUIRemote.shared
+        check(app, "browser.mount.active")
+        check(app, "browser.row")
+        let mounts = app.descendants(matching: .any).matching(identifier: "browser.mount.active").firstMatch
+        let row = app.descendants(matching: .any).matching(identifier: "browser.row").firstMatch
+        XCTAssertLessThan(mounts.frame.maxX, app.frame.midX)
+        XCTAssertGreaterThan(row.frame.minX, app.frame.midX)
+        XCTAssertEqual(mounts.frame.width, row.frame.width, accuracy: 4)
+        if mounts.hasFocus || row.hasFocus { remote.press(.up) }
+        remote.press(.down)
+        check(app, "browser.mount.active", focused: true)
+        remote.press(.right)
+        check(app, "browser.row", focused: true)
+        remote.press(.left)
+        check(app, "browser.mount.active", focused: true)
+    }
+
+    @MainActor
     func testNestedViews() {
         let folder = open("browser-long")
         check(folder, "browser.parent")

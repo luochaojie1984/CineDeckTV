@@ -19,7 +19,9 @@ public final class SubtitleFontRegistry: @unchecked Sendable {
 
     private let lock = OSAllocatedUnfairLock<State>(initialState: State())
 
-    private init() {}
+    private let cache = NSCache<NSString, UIFont>()
+
+    private init() { cache.countLimit = 48 }
 
     public func ensureRegistered() {
         let already = lock.withLock { $0.didRegister }
@@ -59,13 +61,16 @@ public final class SubtitleFontRegistry: @unchecked Sendable {
 
         var map: [String: String] = [:]
         for url in candidateURLs {
-            var err: Unmanaged<CFError>?
-            _ = CTFontManagerRegisterFontsForURL(url as CFURL, .process, &err)
             if let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
                let first = descriptors.first,
                let psName = CTFontDescriptorCopyAttribute(first, kCTFontNameAttribute) as? String,
                !psName.isEmpty {
-                map[url.lastPathComponent] = psName
+                if UIFont(name: psName, size: 24) == nil {
+                    _ = CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+                }
+                if UIFont(name: psName, size: 24) != nil {
+                    map[url.lastPathComponent] = psName
+                }
             }
         }
 
@@ -94,33 +99,35 @@ public final class SubtitleFontRegistry: @unchecked Sendable {
 
     public func resolveUIFont(for family: SubtitleStyleConfig.FontFamily, size: CGFloat) -> UIFont {
         ensureRegistered()
-        let clampedSize = min(96, max(16, size))
+        let pointSize = size.isFinite ? min(96, max(16, size)) : 66
+        let key = "\(family.rawValue):\(pointSize)" as NSString
+        if let font = cache.object(forKey: key) { return font }
 
-        let primaryPS = resolvedPostScriptName(for: family)
-        if let primaryFont = UIFont(name: primaryPS, size: clampedSize) {
-            let cascadeDescriptors: [UIFontDescriptor] = family.fallbackOrder.compactMap { fbFamily in
-                let fbPS = resolvedPostScriptName(for: fbFamily)
-                guard UIFont(name: fbPS, size: clampedSize) != nil else { return nil }
-                return UIFontDescriptor(name: fbPS, size: clampedSize)
+        var seen = Set<String>()
+        var available: [UIFont] = []
+        for face in [family] + family.fallbackOrder + [.system] {
+            for name in [resolvedPostScriptName(for: face), face.postScriptName] {
+                guard seen.insert(name).inserted, let font = UIFont(name: name, size: pointSize) else { continue }
+                available.append(font)
+                break
             }
-            if !cascadeDescriptors.isEmpty {
-                let descriptor = primaryFont.fontDescriptor
-                    .addingAttributes([.cascadeList: cascadeDescriptors])
-                return UIFont(descriptor: descriptor, size: clampedSize)
+        }
+        let system = UIFont.systemFont(ofSize: pointSize, weight: family == .heavy ? .heavy : .medium)
+        let primary = available.first ?? system
+        // Keep the platform cascade for scripts not covered by the packaged CJK fonts.
+        var fallback = available.dropFirst().map(\.fontDescriptor)
+        fallback.append(system.fontDescriptor)
+        if let defaults = CTFontCopyDefaultCascadeListForLanguages(system as CTFont, nil) as? [CTFontDescriptor] {
+            for descriptor in defaults {
+                guard let name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) as? String,
+                      seen.insert(name).inserted else { continue }
+                fallback.append(UIFontDescriptor(name: name, size: pointSize))
             }
-            return primaryFont
         }
-
-        if let direct = UIFont(name: family.postScriptName, size: clampedSize) {
-            return direct
-        }
-
-        switch family {
-        case .heavy:
-            return UIFont.systemFont(ofSize: clampedSize, weight: .heavy)
-        default:
-            return UIFont.systemFont(ofSize: clampedSize, weight: .semibold)
-        }
+        let descriptor = primary.fontDescriptor.addingAttributes([.cascadeList: fallback])
+        let font = UIFont(descriptor: descriptor, size: pointSize)
+        cache.setObject(font, forKey: key)
+        return font
     }
 
     public func resolveSwiftUIFont(for family: SubtitleStyleConfig.FontFamily, size: CGFloat) -> Font {

@@ -29,7 +29,7 @@ public struct SubtitleOverlayView: View {
     private var activeCueText: String? {
         guard !cues.isEmpty else { return nil }
         let adjusted = currentTime - style.offsetSeconds
-        return cues.first(where: { $0.start <= adjusted && adjusted <= $0.end })?.text
+        return cues.first(where: { $0.start <= adjusted && adjusted < $0.end })?.text
     }
 
     private var displayedText: String? {
@@ -46,16 +46,11 @@ public struct SubtitleOverlayView: View {
         max(60, virtualBottomFloor) + CGFloat(max(0, style.bottomInset))
     }
 
-    private var styleRenderID: String {
-        "\(style.fontFamily.rawValue)-\(Int(style.fontSize))-\(style.foregroundHex)-\(Int(style.outlineWidth * 10))-\(Int(style.backgroundOpacity * 100))-\(style.alignment.rawValue)"
-    }
-
     public var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             if let text = displayedText {
-                styledSubtitleText(text)
-                    .id(styleRenderID)
+                StyledLine(text: text, style: style).equatable()
                     .multilineTextAlignment(textAlignment)
                     .minimumScaleFactor(0.62)
                     .padding(.horizontal, style.backgroundOpacity > 0.02 ? 30 : 12)
@@ -75,25 +70,29 @@ public struct SubtitleOverlayView: View {
         .allowsHitTesting(false)
     }
 
-    @ViewBuilder
-    private func styledSubtitleText(_ text: String) -> some View {
-        let fg = Color(hex: style.foregroundHex) ?? .white
-        let outline = Color(hex: style.outlineHex) ?? .black
-        let stroke = CGFloat(min(6, max(0, style.outlineWidth)))
-        let font = SubtitleFontRegistry.shared.resolveSwiftUIFont(for: style.fontFamily, size: CGFloat(style.fontSize))
+    private struct StyledLine: View, Equatable {
+        let text: String
+        let style: SubtitleStyleConfig
 
-        let base = Text(text)
-            .font(font)
-            .foregroundStyle(fg)
+        var body: some View {
+            let fg = Color(hex: style.foregroundHex) ?? .white
+            let outline = Color(hex: style.outlineHex) ?? .black
+            let stroke = CGFloat(min(6, max(0, style.outlineWidth)))
+            let font = SubtitleFontRegistry.shared.resolveSwiftUIFont(for: style.fontFamily, size: CGFloat(style.fontSize))
 
-        if stroke > 0.1 {
-            base
-                .shadow(color: outline.opacity(0.96), radius: stroke * 0.55, x: stroke * 0.45, y: stroke * 0.45)
-                .shadow(color: outline.opacity(0.96), radius: stroke * 0.55, x: -stroke * 0.45, y: -stroke * 0.45)
-                .shadow(color: outline.opacity(0.90), radius: stroke * 0.9, x: 0, y: stroke * 0.7)
-        } else {
-            base
-                .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
+            let base = Text(text)
+                .font(font)
+                .foregroundStyle(fg)
+
+            if stroke > 0.1 {
+                base
+                    .shadow(color: outline.opacity(0.96), radius: stroke * 0.55, x: stroke * 0.45, y: stroke * 0.45)
+                    .shadow(color: outline.opacity(0.96), radius: stroke * 0.55, x: -stroke * 0.45, y: -stroke * 0.45)
+                    .shadow(color: outline.opacity(0.90), radius: stroke * 0.9, x: 0, y: stroke * 0.7)
+            } else {
+                base
+                    .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
+            }
         }
     }
 

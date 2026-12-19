@@ -30,7 +30,7 @@ public struct AppSettingsView: View {
             switch self {
             case .playback: return "四引擎、硬解与变速曲线"
             case .scrubbing: return "短按、长按与 Siri 触控"
-            case .appearance: return "悬浮胶囊高亮与画面比例"
+            case .appearance: return "进度条颜色与画面比例"
             case .storage: return "192 MB 上限与续播策略"
             }
         }
@@ -61,7 +61,7 @@ public struct AppSettingsView: View {
                 Spacer()
                 Image("Lens").resizable().frame(width: 46, height: 46)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                Text("CINEDECK    /    0.8.0")
+                Text("CINEDECK    /    0.8.1")
                     .font(.system(size: 18, weight: .semibold)).tracking(3)
                     .foregroundStyle(TVTokens.Color.tertiaryText)
             }
@@ -177,7 +177,7 @@ public struct AppSettingsView: View {
             }
 
         case .appearance:
-            settingCard(title: "快进悬浮胶囊高亮色", subtitle: "实时渲染于播放器底部居中的 tvOS Liquid Glass 玻璃胶囊进度条") {
+            settingCard(title: "进度条高亮色", subtitle: "播放与快进快退共用屏幕底部的透明进度条") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
                     ForEach(AppSettings.ScrubBarColorPreset.allCases, id: \.self) { preset in
                         let selected = env.settings.scrubBarColorHex.caseInsensitiveCompare(preset.rawValue) == .orderedSame
@@ -274,7 +274,7 @@ public struct AppSettingsView: View {
         let barColor = Color(cdHex: env.settings.scrubBarColorHex)
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("居中悬浮液态玻璃胶囊 · 实时预览", systemImage: "rectangle.and.hand.point.up.left.filled")
+                Label("底部玻璃进度条 · 实时预览", systemImage: "rectangle.and.hand.point.up.left.filled")
                     .font(.system(size: 22, weight: .bold))
                 Spacer()
                 Text(currentColorPresetName)
@@ -293,26 +293,14 @@ public struct AppSettingsView: View {
                         .foregroundStyle(TVTokens.Color.secondaryText)
                     Text("01:08:40")
                         .font(.system(size: 22, weight: .bold, design: .monospaced))
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.22)).frame(width: 340, height: 7)
-                        Capsule()
-                            .fill(LinearGradient(colors: [barColor, barColor.opacity(0.65)], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: 170, height: 7)
-                            .shadow(color: barColor.opacity(0.65), radius: 6)
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.white)
-                            .frame(width: 3, height: 12)
-                            .offset(x: 169)
-                    }
+                Spacer(minLength: 20)
                     Text("02:49:00")
                         .font(.system(size: 19, weight: .medium, design: .monospaced))
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }
-                .padding(.horizontal, 26)
-                .padding(.vertical, 15)
-                .tvGlassSurface(cornerRadius: TVTokens.Radius.capsule, clear: false)
                 Spacer()
             }
+            TVProgressBar(progress: 0.41, tint: barColor, secondaryTint: barColor, height: 10)
         }
         .padding(26)
         .tvGlassSurface(cornerRadius: TVTokens.Radius.panel, clear: false, tint: barColor.opacity(0.06))

@@ -49,57 +49,12 @@ public struct HomeSpotlightView: View {
         return items
     }
 
-    private func artwork(_ record: PlaybackRecord?) -> UIImage? {
-        guard env.settings.enableMetadataDisplay else { return nil }
-        return ReelMemory.image(record)
-    }
-
-    private func backdrop(_ record: PlaybackRecord?) -> String {
-        guard let record else { return "Shore" }
-        if env.previewScenario == .home,
-           let i = env.history.firstIndex(where: { $0.id == record.id }), i < 6 {
-            return ["Shore", "NightTrain", "Lightwell", "Fjord", "Piano", "Winter"][i]
-        }
-        let covers = ["NightTrain", "Lightwell", "Fjord", "Piano", "Winter"]
-        let index = record.path.utf8.reduce(0) { ($0 + Int($1)) % covers.count }
-        return record.id == queue.first?.id ? "Shore" : covers[index]
-    }
-
-    private func art(_ record: PlaybackRecord?) -> some View {
-        GeometryReader { geo in
-            Group {
-                if let cover = artwork(record) {
-                    Image(uiImage: cover).resizable()
-                } else {
-                    Image(backdrop(record)).resizable()
-                }
-            }
-            .scaledToFill()
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-
     public var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            art(featured)
-                .id(featured?.id)
-                .transition(.opacity)
-                .animation(reduced ? nil : .easeInOut(duration: 0.45), value: featured?.id)
-                .ignoresSafeArea()
-                .overlay {
-                    LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.32), .black.opacity(0.94)],
-                                   startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-                    LinearGradient(colors: [.black.opacity(0.61), .clear],
-                                   startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
-                }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     spotlight.focusSection()
-                    if !shelf.isEmpty { recentSection.focusSection() }
+                if shelf.count > 1 { recentSection.focusSection() }
                     sourcesSection.focusSection()
                     if !bonjour.hosts.isEmpty || env.sources.isEmpty { bonjourSection.focusSection() }
                 }
@@ -122,11 +77,9 @@ public struct HomeSpotlightView: View {
     }
 
     private func recordDetails(_ record: PlaybackRecord) -> some View {
-        HStack(spacing: 56) {
-            art(record).frame(width: 368, height: 520)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        Group {
             VStack(alignment: .leading, spacing: 26) {
-                Text(CinemaName.title(record.title)).font(.system(size: 46, weight: .semibold)).lineLimit(2)
+                Text(TVTitleFormatter.cleanDisplayTitle(record.title)).font(.system(size: 46, weight: .semibold)).lineLimit(2)
                 Text(record.path).font(.system(size: 21)).foregroundStyle(.secondary).lineLimit(3)
                 Text("\(formatClock(record.position))  /  \(formatClock(record.duration))")
                     .font(.system(size: 24)).monospacedDigit()
@@ -150,35 +103,19 @@ public struct HomeSpotlightView: View {
     private var spotlight: some View {
         let record = featured
         let source = record.flatMap { current in env.sources.first { $0.id == current.sourceID } } ?? env.sources.first
-        let title = record.map { CinemaName.title($0.title) } ?? source?.name ?? "CineDeck 影院"
+        let title = record.map { TVTitleFormatter.cleanDisplayTitle($0.title) } ?? source?.name ?? "CineDeck 影院"
         let resume = env.settings.enableResumePlayback && (record?.position ?? 0) > 0
         let action = record != nil ? (resume ? "继续播放" : "播放") : (source == nil ? "连接服务器" : "浏览片库")
         return VStack(alignment: .leading, spacing: 16) {
-            Spacer(minLength: 20)
-            HStack(spacing: 15) {
-                if let record {
-                    let video = VFSEntry(path: record.path, name: (record.path as NSString).lastPathComponent,
-                                         isDirectory: false, size: 0, modifiedAt: nil)
-                    VideoBadgeRow(video.badges, maxCount: 4)
-                    Text(formatClock(record.duration)).monospacedDigit()
-                } else {
-                    Text("CINEDECK").tracking(5)
-                    if let source { Text("·    \(source.kind.displayName)") }
-                }
-            }
-            .font(.system(size: 19, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+            Text(record == nil ? "CINEDECK" : "继续播放")
+                .font(.system(size: 23, weight: .medium)).tracking(3)
+                .foregroundStyle(TVTokens.Color.accent)
             Text(title)
                 .font(.system(size: 62, weight: .semibold))
                 .lineLimit(2).minimumScaleFactor(0.62)
-                .frame(maxWidth: 1010, alignment: .leading)
-            if env.previewScenario == .home && leadID == nil {
-                Text("冰岛南部冬末退潮时分，沉默的摄影师沿着黑沙滩向北独行。")
-                    .font(.system(size: 23)).foregroundStyle(.white.opacity(0.74))
-            } else {
-                Text(record.map { "\(source?.name ?? "")   ·   剩余 \(Int(max(1, $0.remaining / 60))) 分钟" }
-                     ?? (source == nil ? "连接局域网中的 SMB 或 WebDAV 共享。" : "在大屏幕上浏览你的私人收藏。"))
-                    .font(.system(size: 23)).foregroundStyle(.white.opacity(0.74)).lineLimit(1)
-            }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 146, alignment: .leading)
+                .contentTransition(.opacity)
             HStack(spacing: 24) {
                 Button {
                     if let record { onResumeRecord(record) }
@@ -201,7 +138,7 @@ public struct HomeSpotlightView: View {
             .padding(.top, 14)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 422)
+        .frame(height: 336)
         .padding(.horizontal, 18)
     }
 
@@ -214,7 +151,7 @@ public struct HomeSpotlightView: View {
             }
             .padding(.horizontal, 14)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 24) {
-                ForEach(Array(env.sources.enumerated()), id: \.element.id) { index, source in
+                    ForEach(env.sources) { source in
                     Button { onOpenSource(source) } label: {
                         VStack(alignment: .leading, spacing: 7) {
                             Image(systemName: source.kind == .smb ? "externaldrive.connected.to.line.below.fill" : "globe")
@@ -226,12 +163,7 @@ public struct HomeSpotlightView: View {
                         }
                         .padding(24)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 188)
-                        .background {
-                            CinemaArtwork(tile: (index + 2) % 4)
-                                .overlay(LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.81)],
-                                                        startPoint: .top, endPoint: .bottom))
-                        }
+                        .frame(height: 162)
                     }
                     .buttonStyle(TVCardButtonStyle(cornerRadius: 17))
                 }
@@ -240,7 +172,7 @@ public struct HomeSpotlightView: View {
                         Image(systemName: "plus").font(.system(size: 33, weight: .light))
                         Text("添加服务器").font(.system(size: 22, weight: .medium))
                     }
-                    .frame(maxWidth: .infinity).frame(height: 188)
+                        .frame(maxWidth: .infinity).frame(height: 162)
                 }
                 .buttonStyle(TVCardButtonStyle(cornerRadius: 17))
             }
@@ -328,29 +260,21 @@ public struct HomeSpotlightView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("继续观看").font(.system(size: 22, weight: .medium))
+            Text("最近播放").font(.system(size: 23, weight: .medium))
                 .foregroundStyle(.white.opacity(0.78)).padding(.leading, 18)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 24) {
-                    ForEach(Array(shelf.enumerated()), id: \.element.id) { i, record in
+                    ForEach(shelf) { record in
                         Button { onResumeRecord(record) } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                art(record)
-                                LinearGradient(colors: [.clear, .black.opacity(0.83)], startPoint: .center, endPoint: .bottom)
-                                VStack(alignment: .leading, spacing: 12) {
-                                    Text(CinemaName.title(record.title))
-                                        .font(.system(size: i == 0 ? 25 : 18, weight: .semibold)).lineLimit(2)
-                                    if i == 0 {
-                                        TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 4)
-                                        Text("剩余 \(Int(max(1, record.remaining / 60))) 分钟")
-                                            .font(.system(size: 17)).foregroundStyle(.white.opacity(0.8))
-                                    }
-                                }
-                                .padding(i == 0 ? 25 : 16)
-                            }
-                            .frame(width: i == 0 ? 512 : 192, height: 288)
+                            Text(TVTitleFormatter.cleanDisplayTitle(record.title))
+                                .font(.system(size: 25, weight: .medium))
+                                .lineLimit(2).truncationMode(.middle)
+                                .multilineTextAlignment(.leading)
+                                .frame(width: 340, height: 76, alignment: .leading)
+                                .padding(.horizontal, 24).padding(.vertical, 14)
                         }
-                        .buttonStyle(TVCardButtonStyle(cornerRadius: 17, focusedScale: 1.05))
+                        .buttonStyle(TVCardButtonStyle(cornerRadius: 20, focusedScale: 1.035))
+                        .accessibilityIdentifier("home.recent")
                         .focused($shelfFocus, equals: record.id)
                         .onPlayPauseCommand { onResumeRecord(record) }
                     }

@@ -61,18 +61,18 @@ public struct HistoryView: View {
                     .padding(60)
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 28) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 2), spacing: 28) {
                     ForEach(env.history) { record in
                         Button { onResumeRecord(record) } label: {
                             VStack(alignment: .leading, spacing: 0) {
-                                ScreeningTile(record: record, image: env.settings.enableMetadataDisplay ? ReelMemory.image(record) : nil)
+                                ScreeningTile(record: record)
                                 Text("\(formatClock(record.position))   /   \(formatClock(record.duration))")
                                     .font(.system(size: 18)).monospacedDigit()
                                     .foregroundStyle(TVTokens.Color.secondaryText)
-                                    .padding(.leading, 12).padding(.bottom, 10)
+                                    .padding(.leading, 22).padding(.bottom, 18)
                             }
                         }
-                        .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: .clear))
+                        .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: TVTokens.Color.cardSurface, focusedScale: 1.02))
                         .accessibilityIdentifier("history.resume")
                         .onPlayPauseCommand { onResumeRecord(record) }
                     }

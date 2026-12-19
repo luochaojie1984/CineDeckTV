@@ -42,11 +42,11 @@ public enum TVTokens {
     }
 
     public enum Color {
-        public static let backgroundTop = SwiftUI.Color(red: 0.066, green: 0.079, blue: 0.096)
-        public static let backgroundMid = SwiftUI.Color(red: 0.035, green: 0.040, blue: 0.054)
+        public static let backgroundTop = SwiftUI.Color(red: 0.084, green: 0.066, blue: 0.129)
+        public static let backgroundMid = SwiftUI.Color(red: 0.047, green: 0.038, blue: 0.077)
         public static let backgroundBottom = SwiftUI.Color(red: 0.010, green: 0.012, blue: 0.020)
-        public static let accent = SwiftUI.Color(red: 0.89, green: 0.92, blue: 0.96)
-        public static let violet = SwiftUI.Color(red: 0.76, green: 0.81, blue: 0.94)
+        public static let accent = SwiftUI.Color(red: 0.99, green: 0.87, blue: 0.66)
+        public static let violet = SwiftUI.Color(red: 0.73, green: 0.60, blue: 0.98)
         public static let amber = SwiftUI.Color(red: 0.90, green: 0.77, blue: 0.55)
         public static let coral = SwiftUI.Color(red: 1, green: 0.55, blue: 0.46)
         public static let emerald = SwiftUI.Color(red: 0.54, green: 0.84, blue: 0.74)
@@ -90,11 +90,11 @@ public struct CinemaAmbientBackdrop: View {
 
     public var body: some View {
         TVTokens.backgroundGradient
-            .overlay(alignment: .topTrailing) {
-                if palette == .settings || palette == .sources {
-                    Image("Orbit").resizable().scaledToFit().opacity(0.16)
-                        .mask(LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .bottom))
-                }
+            .overlay {
+                RadialGradient(colors: [TVTokens.Color.violet.opacity(0.17), .clear],
+                               center: .topTrailing, startRadius: 0, endRadius: 1200)
+                RadialGradient(colors: [TVTokens.Color.amber.opacity(0.08), .clear],
+                               center: .bottomLeading, startRadius: 0, endRadius: 880)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -209,23 +209,31 @@ public struct TVProgressBar: View {
     public var body: some View {
         let clamped = min(max(progress.isFinite ? progress : 0, 0), 1)
         GeometryReader { geo in
-            let w = max(height, geo.size.width * clamped)
+            let width = geo.size.width * clamped
             ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.16))
-                if clamped > 0.005 {
+                Capsule().fill(.white.opacity(0.13))
+                if width > 0 {
                     Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [tint, secondaryTint],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: min(geo.size.width, w))
-                        .shadow(color: tint.opacity(0.55), radius: 6, x: 0, y: 0)
+                        .fill(LinearGradient(colors: [tint.opacity(0.65), secondaryTint.opacity(0.94)],
+                                             startPoint: .leading, endPoint: .trailing))
+                        .frame(width: width)
                 }
             }
+            .overlay {
+                Capsule().strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.65), .clear, .white.opacity(0.34)],
+                                   startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+            .background {
+                if height >= 9 {
+                    if #available(tvOS 26.0, *) {
+                        Color.clear.glassEffect(.clear, in: .capsule)
+                    } else {
+                        Capsule().fill(.ultraThinMaterial)
+                    }
+                }
+            }
+            .shadow(color: .black.opacity(0.38), radius: 2, y: 1)
         }
         .frame(height: height)
     }

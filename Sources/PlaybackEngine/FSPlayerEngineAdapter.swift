@@ -160,13 +160,14 @@ public final class FSPlayerEngineAdapter: PlayerEngine {
         // 必须缓存并在 .FSPlayerIsPreparedToPlay 之后才写入 FSPlayer。
         guard let player, isPrepared else { return }
         var pref = fs_subtitle_default_preference()
-        pref.ForceOverride = 1
+        pref.ForceOverride = style.forceCustomStyle ? 1 : 0
         pref.Scale = Float(min(2.5, max(0.5, style.fontSize / 34.0)))
         pref.BottomMargin = Float(min(0.45, max(0.0, style.bottomInset / 1080.0)))
         pref.Outline = Float(min(6.0, max(0, style.outlineWidth)))
         pref.PrimaryColour = assColor(fromHex: style.foregroundHex, defaultColor: 0xFFFFFF00)
         pref.OutlineColour = assColor(fromHex: style.outlineHex, defaultColor: 0x00000000)
-        Self.writeCString(style.fontFamily.libassFamilyName, into: &pref.FontName)
+        let face = SubtitleFontRegistry.shared.resolveUIFont(for: style.fontFamily, size: CGFloat(style.fontSize))
+        Self.writeCString(face.familyName, into: &pref.FontName)
         if let fontsDir = SubtitleFontRegistry.shared.bundledFontsDirectoryPath {
             Self.writeCString(fontsDir, into: &pref.FontsDir)
         }

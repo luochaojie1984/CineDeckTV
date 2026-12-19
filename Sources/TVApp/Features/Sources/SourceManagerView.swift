@@ -166,16 +166,8 @@ public struct SourceManagerView: View {
                     .lineLimit(1).truncationMode(.middle)
                     .font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.78))
             }
-            .padding(42).frame(height: 394)
-            .background {
-                GeometryReader { geo in
-                    Image(src.kind == .smb ? "NightTrain" : "Shore")
-                        .resizable().scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height).clipped()
-                }
-                    .overlay(LinearGradient(colors: [.black.opacity(0.38), .black.opacity(0.80)],
-                                            startPoint: .top, endPoint: .bottom))
-            }
+            .padding(42).frame(height: 280)
+            .background(tint.opacity(0.045))
 
             HStack(spacing: 10) {
                 Button {

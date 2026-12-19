@@ -129,7 +129,7 @@ private struct DriveDirectoryPage: View {
 
     /// 严格仅展示「文件夹」与「可播放视频」，自动隐藏字幕文件与不支持播放的杂项文件。
     @State private var visibleEntries: [VFSEntry] = []
-    @State private var indexByPath: [String: VFSEntry] = [:]
+    @FocusState private var mountFocus: UUID?
     @State private var directoryCount = 0
     @State private var order = DirectoryOrder.original
     private var videoCount: Int { visibleEntries.count - directoryCount }
@@ -152,7 +152,6 @@ private struct DriveDirectoryPage: View {
                 return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
             }
         }
-        indexByPath = Dictionary(items.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
         visibleEntries = items
     }
 
@@ -189,42 +188,25 @@ private struct DriveDirectoryPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            toolbar
-                .focusSection()
-
-            if let source {
-                if let errorMessage {
-                    errorCard(errorMessage, source: source)
-                        .focusSection()
-                } else if isLoading && entries.isEmpty {
-                    ProgressView("正在读取共享目录…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if visibleEntries.isEmpty {
-                    emptyFolderCard
-                        .focusSection()
-                } else {
-                    if effectiveIsGrid {
-                        ScrollView { gridContent(source: source) }.focusSection()
-                    } else {
-                        HStack(alignment: .top, spacing: 42) {
-                            featurePanel(source: source)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 14)
-                            ScrollView { listContent(source: source) }
-                                .frame(width: 934)
-                                .focusSection()
-                        }
+        VStack(spacing: 22) {
+            GeometryReader { bounds in
+                let column = max(0, (bounds.size.width - 28) / 2)
+                HStack(alignment: .top, spacing: 28) {
+                    panel(width: column, height: bounds.size.height,
+                          title: "外部存储", subtitle: "\(env.sources.count) 个文件源") {
+                        mountedSources
+                    }
+                    panel(width: column, height: bounds.size.height,
+                          title: "目录", subtitle: source == nil ? "未连接" : breadcrumb) {
+                        directory
                     }
                 }
-            } else {
-                noSourceCard
-                    .focusSection()
             }
+            toolbar.focusSection()
         }
-        .padding(.horizontal, TVTokens.Spacing.browserHorizontal)
-        .padding(.top, 20)
-        .padding(.bottom, 24)
+        .padding(.horizontal, 92)
+        .padding(.vertical, 26)
+        .defaultFocus($mountFocus, source?.id, priority: .userInitiated)
         .task(id: DirectoryIdentity(source: source, path: currentPath)) {
             await loadDirectory()
         }
@@ -260,6 +242,97 @@ private struct DriveDirectoryPage: View {
         }
     }
 
+    private func panel<Content: View>(width: CGFloat, height: CGFloat,
+                                       title: String, subtitle: String,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 22) {
+                Text(title).font(TVTokens.Typography.sectionTitle).fixedSize()
+                Spacer(minLength: 0)
+                Text(subtitle).font(TVTokens.Typography.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(TVTokens.Color.secondaryText)
+            }
+            .frame(height: 84).padding(.horizontal, 28)
+            Divider().overlay(.white.opacity(0.12))
+            content()
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 28))
+        .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.13)))
+        .clipShape(RoundedRectangle(cornerRadius: 28))
+        .focusSection()
+    }
+
+    private var mountedSources: some View {
+        ScrollView {
+            VStack(spacing: 9) {
+                ForEach(env.sources) { mount in
+                    let current = mount.id == source?.id
+                    Button {
+                        if current {
+                            highlightedPath = visibleEntries.first?.path
+                        } else {
+                            selectedSource = mount
+                        }
+                    } label: {
+                        HStack(spacing: 20) {
+                            Image(systemName: mount.kind == .smb ? "externaldrive.fill" : "globe")
+                                .font(.system(size: 32)).frame(width: 60, height: 62)
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text(mount.name).font(.system(size: 24, weight: .semibold))
+                                Text("\(mount.kind.displayName)   ·   \(mount.host)   \(mount.sharePath)")
+                                    .font(.system(size: 17)).foregroundStyle(TVTokens.Color.secondaryText)
+                            }
+                            .lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength: 8)
+                            if current {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(TVTokens.Color.accent)
+                            }
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 14)
+                    }
+                    .buttonStyle(TVCardButtonStyle(cornerRadius: 18,
+                        fillColor: current ? TVTokens.Color.accent.opacity(0.14) : .white.opacity(0.04),
+                        focusedScale: 1))
+                    .focused($mountFocus, equals: mount.id)
+                    .accessibilityIdentifier(current ? "browser.mount.active" : "browser.mount")
+                    .accessibilityAddTraits(current ? .isSelected : [])
+                }
+                Button(action: onOpenSourcesManager) {
+                    Label("管理文件源", systemImage: "externaldrive.badge.plus")
+                        .font(TVTokens.Typography.button)
+                        .frame(maxWidth: .infinity).frame(height: 76)
+                }
+                .buttonStyle(TVCardButtonStyle(cornerRadius: 18, focusedScale: 1))
+                .accessibilityIdentifier("browser.manage")
+            }
+            .padding(12)
+        }
+    }
+
+    @ViewBuilder
+    private var directory: some View {
+        if let source {
+            if let errorMessage {
+                errorCard(errorMessage, source: source)
+            } else if isLoading && entries.isEmpty {
+                ProgressView("正在读取共享目录…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if visibleEntries.isEmpty {
+                emptyFolderCard
+            } else {
+                ScrollView {
+                    if effectiveIsGrid { gridContent(source: source) }
+                    else { listContent(source: source) }
+                }
+                .id(source.id)
+            }
+        } else {
+            noSourceCard
+        }
+    }
+
     private var toolbar: some View {
         HStack(spacing: 16) {
             if !isAtRoot {
@@ -277,12 +350,9 @@ private struct DriveDirectoryPage: View {
                 .layoutPriority(1)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(source?.name ?? "片库").font(.system(size: 40, weight: .bold)).lineLimit(1)
-                Text(breadcrumb).font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(TVTokens.Color.secondaryText)
-                    .lineLimit(1).truncationMode(.middle)
-            }
+            Text("\(directoryCount) 个文件夹   ·   \(videoCount) 部影片")
+                .font(.system(size: 19, weight: .medium)).lineLimit(1)
+                .foregroundStyle(TVTokens.Color.secondaryText)
 
             Spacer()
 
@@ -303,25 +373,6 @@ private struct DriveDirectoryPage: View {
                         .padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 .tvAdaptiveGlassButtonStyle()
-                if env.sources.count > 1, let current = source {
-                    Menu {
-                        ForEach(env.sources) { src in
-                            Button {
-                                selectedSource = src
-                            } label: {
-                                Label(src.name, systemImage: src.id == current.id ? "checkmark" : (src.kind == .smb ? "externaldrive.fill" : "globe"))
-                            }
-                        }
-                    } label: {
-                        Label("切换", systemImage: "arrow.left.arrow.right")
-                            .font(TVTokens.Typography.button)
-                            .lineLimit(1)
-                            .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
-                    }
-                    .tvAdaptiveGlassButtonStyle()
-                }
-
                 Button {
                     var copy = env.settings
                     copy.enableMetadataDisplay.toggle()
@@ -370,54 +421,9 @@ private struct DriveDirectoryPage: View {
             .layoutPriority(1)
         }
         .padding(.horizontal, 12)
-        .padding(.bottom, 22)
-        .overlay(alignment: .bottom) { Divider().overlay(.white.opacity(0.15)) }
     }
-
-    @ViewBuilder
-    private func featurePanel(source: MediaSourceConfig) -> some View {
-        if let item = highlightedPath.flatMap({ indexByPath[$0] }) ?? visibleEntries.first {
-            let meta = effectiveMetadataEnabled ? metadataLoader.metadataByPath[item.path] : nil
-            let still = effectiveMetadataEnabled ? metadataLoader.thumbnail(for: item.path) : nil
-            let title = item.isDirectory ? item.name : (meta?.title ?? CinemaName.title(item.name))
-            VStack(alignment: .leading, spacing: 19) {
-                CinemaArtwork(image: still, tile: artTile(item))
-                    .frame(height: 344)
-                    .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-                    .overlay(alignment: .bottomLeading) {
-                        if let record = historyRecord(for: item, source: source) {
-                            TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 5)
-                                .padding(22)
-                        }
-                    }
-                Text(item.isDirectory ? "文件夹" : (meta?.code ?? (item.name as NSString).pathExtension.uppercased()))
-                    .font(.system(size: 17, weight: .bold)).tracking(3)
-                    .foregroundStyle(TVTokens.Color.accent).lineLimit(1)
-                Text(title).font(.system(size: 42, weight: .bold)).lineLimit(2)
-                if !item.isDirectory { VideoBadgeRow(item.badges, maxCount: 4) }
-                Text(meta?.plot ?? (item.isDirectory ? "\(directoryCount) 个文件夹   ·   \(videoCount) 部影片" : item.name))
-                    .font(.system(size: 21)).lineSpacing(6)
-                    .foregroundStyle(TVTokens.Color.secondaryText).lineLimit(3)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 12)
-        }
-    }
-
-    private func artTile(_ item: VFSEntry) -> Int {
-        if item.name.contains("星际") || item.name.contains("科幻") { return -1 }
-        return CinemaName.tile(item.name)
-    }
-
     private func listContent(source: MediaSourceConfig) -> some View {
         LazyVStack(spacing: 9) {
-            HStack {
-                Text("目录").font(.system(size: 22, weight: .bold))
-                Spacer()
-                Text("\(directoryCount) 个文件夹   ·   \(videoCount) 部影片")
-                    .font(.system(size: 18, weight: .medium)).foregroundStyle(TVTokens.Color.secondaryText)
-            }
-            .padding(.horizontal, 18).padding(.bottom, 10)
             ForEach(visibleEntries) { item in
                 libraryButton(item, source: source, grid: false)
             }
@@ -426,7 +432,7 @@ private struct DriveDirectoryPage: View {
     }
 
     private func gridContent(source: MediaSourceConfig) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 30) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 2), spacing: 18) {
             ForEach(visibleEntries) { item in
                 libraryButton(item, source: source, grid: true)
             }
@@ -453,25 +459,22 @@ private struct DriveDirectoryPage: View {
         } label: {
             if grid {
                 VStack(alignment: .leading, spacing: 8) {
-                    CinemaArtwork(image: cover, tile: artTile(item))
-                        .frame(height: 194)
-                        .overlay(alignment: .topLeading) {
-                            if item.isDirectory {
-                                Image(systemName: "folder.fill").font(.system(size: 30))
-                                    .shadow(radius: 5).padding(20)
-                            }
-                        }
-                        .overlay(alignment: .bottom) {
-                            if let record {
-                                TVProgressBar(progress: record.progress, tint: .white, secondaryTint: .white, height: 5)
-                            }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    if let cover, !item.isDirectory {
+                        CinemaArtwork(image: cover)
+                            .frame(height: 128).clipShape(RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        Image(systemName: item.isDirectory ? "folder.fill" : "play.circle")
+                            .font(.system(size: 35)).foregroundStyle(TVTokens.Color.accent)
+                            .frame(height: 56)
+                    }
+                    if let record {
+                        TVProgressBar(progress: record.progress, height: 4)
+                    }
                     Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
                     Text(info).font(.system(size: 17)).lineLimit(1).foregroundStyle(TVTokens.Color.secondaryText)
                 }
-                .padding(10).padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: 20) {
                     if let cover, !item.isDirectory {
@@ -497,17 +500,15 @@ private struct DriveDirectoryPage: View {
                 .padding(.horizontal, 20).padding(.vertical, 14)
             }
         }
-        .buttonStyle(TVCardButtonStyle(cornerRadius: 18, fillColor: grid ? .clear : .white.opacity(0.04), focusedScale: grid ? 1.025 : 1))
+        .buttonStyle(TVCardButtonStyle(cornerRadius: 18, fillColor: .white.opacity(0.04), focusedScale: grid ? 1.025 : 1))
         .focused($highlightedPath, equals: item.path)
+        .accessibilityIdentifier("browser.row")
         .onPlayPauseCommand(perform: item.isVideo ? {
             startVideo(source, item)
         } : nil)
     }
 
     private func startVideo(_ source: MediaSourceConfig, _ item: VFSEntry) {
-        if effectiveMetadataEnabled {
-            ReelMemory.remember(metadataLoader.thumbnail(for: item.path), source: source.id, path: item.path)
-        }
         metadataLoader.cancelInFlight()
         onPlay(source, item)
     }
@@ -528,7 +529,6 @@ private struct DriveDirectoryPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(48)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
     }
 
     private var noSourceCard: some View {
@@ -546,7 +546,6 @@ private struct DriveDirectoryPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(48)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
     }
 
     private func errorCard(_ message: String, source: MediaSourceConfig) -> some View {
@@ -577,7 +576,6 @@ private struct DriveDirectoryPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(48)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
     }
 
     private func open(_ entry: VFSEntry, source: MediaSourceConfig, hasRichCard: Bool = false) {

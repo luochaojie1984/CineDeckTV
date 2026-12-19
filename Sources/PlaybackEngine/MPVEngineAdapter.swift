@@ -67,6 +67,9 @@ private final class MPVDriver: @unchecked Sendable {
                 "demuxer-hysteresis-secs": "1", "sub-auto": "no", "audio-file-auto": "no",
                 "speed": String(options.playbackRate), "osd-level": "0", "idle": "yes"
             ]
+            if let dir = SubtitleFontRegistry.shared.bundledFontsDirectoryPath {
+                flags["sub-fonts-dir"] = dir
+            }
             if position.isFinite && position > 0 { flags["start"] = String(position) }
             #if targetEnvironment(simulator)
             if ProcessInfo.processInfo.environment["CINEDECK_MPV_TEST"] == "1" {
@@ -351,7 +354,10 @@ public final class MPVEngineAdapter: PlayerEngine {
     }
     func subtitleStyle(_ style: SubtitleStyleConfig) {
         driver?.set("sub-delay", String(style.offsetSeconds))
-        driver?.set("sub-font-size", String(style.fontSize))
+        let face = SubtitleFontRegistry.shared.resolveUIFont(for: style.fontFamily, size: CGFloat(style.fontSize))
+        driver?.set("sub-font", face.familyName)
+        driver?.set("sub-ass-override", style.forceCustomStyle ? "force" : "no")
+        driver?.set("sub-font-size", String(Double(face.pointSize)))
         driver?.set("sub-margin-y", String(Int(max(0, style.bottomInset))))
     }
     func switchDecoder(hardware: Bool) {
