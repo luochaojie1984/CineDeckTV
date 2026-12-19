@@ -47,6 +47,36 @@ struct CinemaPage: Codable, Sendable {
 struct CinemaJob: Decodable, Sendable {
     let state: String
     let checked, changed, matched, pending: Int
+    // All optional to keep the previous LAN server readable during upgrade.
+    let total, completed, enriched, review, failed, queued: Int?
+    let enabled, paused: Bool?
+    let issue: String?
+
+    var canPause: Bool { enabled == true && (queued ?? 0) > 0 && paused != true }
+    var action: String { paused == true ? "resume" : (canPause ? "pause" : "sync") }
+    var label: String {
+        switch action {
+        case "resume": return "继续补齐"
+        case "pause": return "暂停补齐"
+        default: return enabled == true ? "增量更新" : "一键刮削"
+        }
+    }
+    var icon: String { paused == true ? "play.fill" : (canPause ? "pause.fill" : "sparkles") }
+    var progress: String {
+        guard enabled == true, let total else {
+            if enabled == false { return "首次补齐已有索引，之后自动增量更新" }
+            return state == "running" ? "正在检查增量" : "上次匹配 \(matched) 部 · 待处理 \(pending)"
+        }
+        let phase: String
+        switch issue {
+        case "mount": phase = "等待只读挂载"
+        case "provider": phase = "来源受限 · 自动重试"
+        case "network": phase = "网络异常 · 自动重试"
+        case "worker": phase = "任务中断 · 自动重试"
+        default: phase = canPause ? "后台补齐" : (state == "running" ? "检查新增" : "自动增量")
+        }
+        return "\(paused == true ? "已暂停" : phase)  \(completed ?? 0)/\(total)  ·  匹配 \(enriched ?? 0)  ·  待核对 \(review ?? 0)  ·  失败 \(failed ?? 0)"
+    }
 }
 
 enum CinemaFailure: LocalizedError {

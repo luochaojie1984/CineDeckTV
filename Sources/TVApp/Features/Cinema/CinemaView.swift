@@ -8,6 +8,9 @@ private final class TheaterModel: ObservableObject {
     @Published var page: CinemaPage?
     @Published var loading = false
     @Published var syncing = false
+    @Published var job: CinemaJob?
+    @Published var statusUnavailable = false
+    private var commandID = UUID()
     @Published var message = ""
     @Published var paired = false
     @Published var filters: [String:String] = [:]
@@ -58,6 +61,8 @@ private final class TheaterModel: ObservableObject {
     }
     func forget() {
         task?.cancel()
+        commandID = UUID()
+        syncing = false; job = nil; statusUnavailable = false
         generation = UUID()
         client?.session.invalidateAndCancel()
         client = nil
@@ -87,21 +92,45 @@ private final class TheaterModel: ObservableObject {
             }
         }
     }
-    func sync() async {
+    func sync(_ command: String) async {
         guard let client, !syncing else { return }
-        syncing = true; message = "正在检查只读挂载和新增目录…"
-        defer { syncing = false }
+        let ticket = UUID()
+        commandID = ticket
+        syncing = true; message = ""
+        defer { if ticket == commandID { syncing = false } }
         do {
-            var job: CinemaJob = try await client.request("sync", post: true)
-            for _ in 0..<100 where job.state == "running" {
-                message = "增量刮削中 · \(job.checked) 个目录 · \(job.changed) 个变化"
-                try await Task.sleep(for: .seconds(1))
-                job = try await client.request("status")
+            let next: CinemaJob = try await client.request(command, post: true)
+            guard ticket == commandID else { return }
+            statusUnavailable = false
+            job = next
+            if command == "sync", next.state == "done" { requestPage(offset) }
+        } catch {
+            guard ticket == commandID else { return }
+            message = (error as? CinemaFailure)?.localizedDescription ?? "指令未确认，请稍后刷新"
+        }
+    }
+    // Only observe the job here. Leaving this screen must never stop the worker.
+    func monitor() async {
+        guard let client, paired else { return }
+        while !Task.isCancelled {
+            let ticket = commandID
+            if !syncing {
+                do {
+                    let next: CinemaJob = try await client.request("status")
+                    guard !Task.isCancelled else { return }
+                    if ticket == commandID {
+                        let finished = (job?.queued ?? 0) > 0 && next.queued == 0
+                        let updated = job?.state == "running" && next.state == "done"
+                        job = next; statusUnavailable = false
+                        if (finished || updated) && !loading && message.isEmpty { requestPage(offset) }
+                    }
+                } catch {
+                    if !Task.isCancelled && ticket == commandID { statusUnavailable = true }
+                }
             }
-            guard job.state != "running" else { message = "任务仍在服务器执行，稍后刷新即可"; return }
-            guard job.state == "done" else { message = "更新未完成，已保留已有片库"; return }
-            requestPage(notice: "已查 \(job.checked) 个目录 · \(job.changed) 项变化 · \(job.matched) 项资料匹配 · 待处理 \(job.pending)")
-        } catch { message = (error as? CinemaFailure)?.localizedDescription ?? "更新连接中断，请稍后刷新" }
+            let busy = job?.canPause == true || job?.state == "running"
+            do { try await Task.sleep(for: .seconds(busy ? 5 : 20)) } catch { return }
+        }
     }
 }
 
@@ -131,19 +160,23 @@ struct CinemaView: View {
                 if model.paired {
                     Button { model.requestPage(model.offset) } label: { Label("刷新", systemImage: "arrow.clockwise") }
                         .buttonStyle(PremiereStyle())
-                    Button { Task { await model.sync() } } label: {
-                        Label(model.syncing ? "刮削中" : "一键刮削", systemImage: "sparkles")
+                    Button {
+                        let action = model.job?.action ?? "sync"
+                        Task { await model.sync(action) }
+                    } label: {
+                        Label(model.syncing ? "提交中" : model.job?.label ?? "一键刮削", systemImage: model.job?.icon ?? "sparkles")
                     }
                     .buttonStyle(PremiereStyle())
                     .focused($syncFocus)
                     .accessibilityIdentifier("cinema.sync")
-                    .disabled(model.syncing)
+                    .allowsHitTesting(!model.syncing)
                 }
             }.focusSection()
             if model.paired { library } else { pairing }
         }
         .padding(.horizontal, 100).padding(.vertical, 34)
         .onAppear { model.start(preview: preview) }
+        .task(id: model.paired) { if !preview { await model.monitor() } }
         .onExitCommand {
             if selected != nil { selected = nil }
             else if !model.filters.isEmpty || model.offset > 0 {
@@ -193,9 +226,18 @@ struct CinemaView: View {
         }.focusSection()
         HStack {
             Text("\(model.page?.total ?? 0) 部").monospacedDigit()
-            Text(model.message).lineLimit(1).foregroundStyle(TVTokens.Color.accent)
+            Text(model.message.isEmpty ? (model.statusUnavailable ? "进度暂不可用 · 正在重连" : model.job?.progress ?? "") : model.message)
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78).foregroundStyle(TVTokens.Color.accent)
             Spacer()
             Menu {
+                if model.job?.enabled == true {
+                    Button("查看待核对") { apply("queue", "review") }
+                    Button("查看失败") { apply("queue", "failed") }
+                    Button("查看待处理") { apply("queue", "pending") }
+                    if (model.job?.failed ?? 0) > 0 {
+                        Button("仅重试失败项") { Task { await model.sync("retry") } }
+                    }
+                }
                 Button("回到极简模式", action: onHome)
                 if !preview { Button("解除配对", role: .destructive) { confirmForget = true } }
             } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("影院选项") }
