@@ -40,7 +40,7 @@ final class RemoteTests: XCTestCase {
     @MainActor
     func testPages() {
         for (scenario, target) in [
-            ("home", "home.hero"), ("browser-list", "browser.refresh"),
+            ("cinema", "cinema.sync"), ("home", "home.hero"), ("browser-list", "browser.refresh"),
             ("browser-grid", "browser.refresh"), ("browser-scraped", "browser.refresh"),
             ("history", "history.resume"), ("sources", "sources.add"), ("settings", "settings.category")
         ] {
@@ -87,6 +87,23 @@ final class RemoteTests: XCTestCase {
         check(app, "browser.entry", focused: true)
         remote.press(.menu)
         check(app, "browser.mount.active", focused: true)
+    }
+
+    @MainActor
+    func testCinema() {
+        let app = open("cinema")
+        check(app, "cinema.sync")
+        check(app, "cinema.film")
+        let tile = app.descendants(matching: .any).matching(identifier: "cinema.film").firstMatch
+        for _ in 0..<7 {
+            if tile.hasFocus { break }
+            XCUIRemote.shared.press(.down)
+        }
+        check(app, "cinema.film", focused: true)
+        XCUIRemote.shared.press(.select)
+        check(app, "cinema.play", focused: true)
+        XCUIRemote.shared.press(.menu)
+        check(app, "cinema.film", focused: true)
     }
 
     @MainActor

@@ -4,6 +4,7 @@ import AppPreferences
 
 enum MainTab: Hashable {
     case home
+    case cinema
     case browser
     case history
     case sources
@@ -13,6 +14,7 @@ enum MainTab: Hashable {
 
 struct RootView: View {
     @EnvironmentObject private var env: AppEnvironment
+    @AppStorage("cinedeck.cinema.last") private var cinemaLast = false
     @State private var selectedTab: MainTab = .home
     @State private var selectedSource: MediaSourceConfig?
     @State private var browserNavPath: [String] = []
@@ -24,7 +26,7 @@ struct RootView: View {
 
     private var ambientPalette: CinemaAmbientPalette {
         switch selectedTab {
-        case .home: return .home
+        case .home, .cinema: return .home
         case .browser: return .browser
         case .history, .favorites: return .history
         case .sources: return .sources
@@ -37,7 +39,7 @@ struct RootView: View {
         switch selectedTab {
         case .home:
             return false // 首页按返回可正常退出到 Apple TV 桌面
-        case .browser, .settings: return false
+        case .browser, .settings, .cinema: return false
         case .history, .favorites, .sources:
             return true
         }
@@ -67,6 +69,13 @@ struct RootView: View {
                 )
                 .tabItem { Label("首页", systemImage: "sparkles.tv") }
                 .tag(MainTab.home)
+
+                CinemaView(onPlay: { source, entry in
+                    playingTarget = PlaybackTarget(source: source, entry: entry,
+                        resumePosition: env.resumePosition(source: source, path: entry.path) ?? 0)
+                }, onHome: { selectedTab = .home })
+                .tabItem { Label("影院", systemImage: "film.stack") }
+                .tag(MainTab.cinema)
 
                 DriveBrowserView(
                     selectedSource: $selectedSource,
@@ -145,7 +154,16 @@ struct RootView: View {
             if selectedSource == nil {
                 selectedSource = env.sources.first
             }
+            if !didApplyPreviewScenario && env.previewScenario == nil && env.smokeTestPlayback == nil {
+                didApplyPreviewScenario = true
+                if cinemaLast { selectedTab = .cinema }
+            }
             applyPreviewScenarioIfNeeded()
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if env.previewScenario == nil && (tab == .home || tab == .cinema) {
+                cinemaLast = tab == .cinema
+            }
         }
         .onChange(of: env.sources) { _, updated in
             if let current = selectedSource {
@@ -194,6 +212,7 @@ struct RootView: View {
         guard let scenario = env.previewScenario else { return }
         didApplyPreviewScenario = true
         switch scenario {
+        case .cinema: selectedTab = .cinema
         case .history:
             selectedTab = .history
         case .home:
