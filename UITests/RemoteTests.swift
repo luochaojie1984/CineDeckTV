@@ -59,14 +59,33 @@ final class RemoteTests: XCTestCase {
         let mounts = app.descendants(matching: .any).matching(identifier: "browser.mount.active").firstMatch
         let row = app.descendants(matching: .any).matching(identifier: "browser.row").firstMatch
         XCTAssertLessThan(mounts.frame.maxX, app.frame.midX)
-        XCTAssertGreaterThan(row.frame.minX, app.frame.midX)
-        XCTAssertEqual(mounts.frame.width, row.frame.width, accuracy: 4)
+        XCTAssertGreaterThan(row.frame.minX, mounts.frame.maxX)
+        XCTAssertLessThan(row.frame.minX, app.frame.midX)
+        let fraction = mounts.frame.width / (mounts.frame.width + row.frame.width)
+        XCTAssertTrue((0.23...0.30).contains(fraction), "Sidebar proportion: \(fraction)")
         if mounts.hasFocus || row.hasFocus { remote.press(.up) }
         remote.press(.down)
         check(app, "browser.mount.active", focused: true)
         remote.press(.right)
         check(app, "browser.row", focused: true)
         remote.press(.left)
+        check(app, "browser.mount.active", focused: true)
+        remote.press(.right)
+        remote.press(.down)
+        check(app, "browser.entry", focused: true)
+        remote.press(.select)
+        check(app, "browser.parent")
+        check(app, "browser.row", focused: true)
+        remote.press(.select)
+        check(app, "browser.row", focused: true)
+        remote.press(.menu)
+        check(app, "browser.parent")
+        check(app, "browser.row", focused: true)
+        remote.press(.menu)
+        let parent = app.descendants(matching: .any).matching(identifier: "browser.parent").firstMatch
+        XCTAssertTrue(parent.waitForNonExistence(timeout: 4))
+        check(app, "browser.entry", focused: true)
+        remote.press(.menu)
         check(app, "browser.mount.active", focused: true)
     }
 

@@ -7,7 +7,9 @@ public struct AppSettingsView: View {
     @AppStorage("cinedeck.quietUI") private var quietUI = false
     @State private var selectedCategory: SettingsCategory = .playback
 
-    public init() {}
+    private let onBack: () -> Void
+    @FocusState private var categoryFocus: SettingsCategory?
+    public init(onBack: @escaping () -> Void = {}) { self.onBack = onBack }
 
     public enum SettingsCategory: String, CaseIterable, Identifiable {
         case playback
@@ -57,11 +59,10 @@ public struct AppSettingsView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 30) {
             HStack(alignment: .firstTextBaseline) {
-                Text("设置").font(.system(size: 50, weight: .bold))
+                Text("设置").font(TVTokens.Typography.pageTitle)
                 Spacer()
-                Image("Lens").resizable().frame(width: 46, height: 46)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                Text("CINEDECK    /    0.8.1")
+                Image(systemName: "moon.stars").foregroundStyle(TVTokens.Color.accent)
+                Text("CINEDECK    /    0.9.0")
                     .font(.system(size: 18, weight: .semibold)).tracking(3)
                     .foregroundStyle(TVTokens.Color.tertiaryText)
             }
@@ -75,6 +76,7 @@ public struct AppSettingsView: View {
                     }
                     .buttonStyle(TVPlayerOptionButtonStyle(isSelected: selectedCategory == category,
                                                            accentTint: TVTokens.Color.accent, cornerRadius: 22))
+                    .focused($categoryFocus, equals: category)
                     .accessibilityIdentifier("settings.category")
                 }
             }
@@ -91,6 +93,10 @@ public struct AppSettingsView: View {
         .padding(.horizontal, 100)
         .padding(.top, 30)
         .padding(.bottom, 30)
+        .onExitCommand {
+            if categoryFocus == nil { categoryFocus = selectedCategory }
+            else { onBack() }
+        }
     }
 
     @ViewBuilder

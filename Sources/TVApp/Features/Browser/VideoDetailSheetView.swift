@@ -81,7 +81,7 @@ public struct VideoDetailSheetView: View {
 
     private var backdropLayer: some View {
         ZStack {
-            Color(red: 0.04, green: 0.06, blue: 0.12).ignoresSafeArea()
+            TVTokens.Color.backgroundTop.ignoresSafeArea()
             if let bg = backdropImage {
                 Image(uiImage: bg)
                     .resizable()
@@ -94,7 +94,7 @@ public struct VideoDetailSheetView: View {
             LinearGradient(
                 colors: [
                     Color.black.opacity(0.76),
-                    Color(red: 0.04, green: 0.06, blue: 0.12).opacity(0.92)
+                    TVTokens.Color.backgroundMid.opacity(0.92)
                 ],
                 startPoint: .top,
                 endPoint: .bottom

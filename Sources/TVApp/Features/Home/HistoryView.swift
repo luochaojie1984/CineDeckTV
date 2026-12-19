@@ -8,29 +8,44 @@ public struct HistoryView: View {
     public var onResumeRecord: (PlaybackRecord) -> Void
     public var onOpenSource: (MediaSourceConfig) -> Void
 
+    private let favorites: Bool
     @State private var confirmClear = false
+    @State private var returningID: String?
+    @FocusState private var rowFocus: String?
 
-    public init(
+    private var records: [PlaybackRecord] {
+        guard favorites else { return env.history }
+        let progress = Dictionary(env.history.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return env.favorites.map { progress[$0.id] ?? $0 }
+    }
+    private func play(_ record: PlaybackRecord) {
+        returningID = record.id
+        onResumeRecord(record)
+    }
+
+    public init(favorites: Bool = false,
         onResumeRecord: @escaping (PlaybackRecord) -> Void,
         onOpenSource: @escaping (MediaSourceConfig) -> Void
     ) {
+        self.favorites = favorites
         self.onResumeRecord = onResumeRecord
         self.onOpenSource = onOpenSource
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("观看历史")
+                        Text(favorites ? "我的收藏" : "观看历史")
                             .font(TVTokens.Typography.pageTitle)
-                        Text("选择影片，从上次停下的位置继续。")
+                        Text(favorites ? "长按影片可取消收藏" : "按时间排列 · \(records.count) 条记录")
                             .font(TVTokens.Typography.secondary)
                             .foregroundStyle(TVTokens.Color.secondaryText)
                     }
                     Spacer()
-                    if !env.history.isEmpty {
+                    if !favorites && !env.history.isEmpty {
                         AdaptiveGlassContainer(spacing: 12) {
                             Button(role: .destructive) {
                                 confirmClear = true
@@ -46,14 +61,14 @@ public struct HistoryView: View {
                 }
                 .focusSection()
 
-                if env.history.isEmpty {
+                if records.isEmpty {
                     VStack(spacing: 16) {
-                        Image(systemName: "film.stack")
+                        Image(systemName: favorites ? "heart" : "film.stack")
                             .font(.system(size: 56))
                             .foregroundStyle(TVTokens.Color.accent)
-                        Text("还没有观看记录")
+                        Text(favorites ? "还没有收藏" : "还没有观看记录")
                             .font(TVTokens.Typography.sectionTitle)
-                        Text("从「片库」任意打开一段影片后，播放进度会自动保存在本地。")
+                        Text(favorites ? "在片库或历史中长按影片，选择「加入收藏」。" : "从片库播放影片后，进度会保存在本机。")
                             .font(TVTokens.Typography.secondary)
                             .foregroundStyle(TVTokens.Color.secondaryText)
                     }
@@ -62,19 +77,26 @@ public struct HistoryView: View {
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 2), spacing: 28) {
-                    ForEach(env.history) { record in
-                        Button { onResumeRecord(record) } label: {
+                        ForEach(records) { record in
+                            Button { play(record) } label: {
                             VStack(alignment: .leading, spacing: 0) {
                                 ScreeningTile(record: record)
-                                Text("\(formatClock(record.position))   /   \(formatClock(record.duration))")
+                                    Text(record.duration > 0 ? "\(formatClock(record.position))   /   \(formatClock(record.duration))" : "未观看")
                                     .font(.system(size: 18)).monospacedDigit()
                                     .foregroundStyle(TVTokens.Color.secondaryText)
                                     .padding(.leading, 22).padding(.bottom, 18)
                             }
                         }
                         .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: TVTokens.Color.cardSurface, focusedScale: 1.02))
-                        .accessibilityIdentifier("history.resume")
-                        .onPlayPauseCommand { onResumeRecord(record) }
+                            .focused($rowFocus, equals: record.id)
+                            .accessibilityIdentifier(favorites ? "favorites.play" : "history.resume")
+                            .id(record.id)
+                            .onPlayPauseCommand { play(record) }
+                            .contextMenu {
+                                Button(env.isFavorite(source: record.sourceID, path: record.path) ? "取消收藏" : "加入收藏") {
+                                    env.toggleFavorite(record)
+                                }
+                            }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -84,6 +106,16 @@ public struct HistoryView: View {
             }
             .padding(.horizontal, 100)
             .padding(.vertical, 32)
+        }
+        .onChange(of: env.playerClosed) { _, _ in
+            guard let id = returningID, records.contains(where: { $0.id == id }) else { return }
+            returningID = nil
+            proxy.scrollTo(id, anchor: .center)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(80))
+                rowFocus = id
+            }
+        }
         }
         .confirmationDialog("确定清空全部观看历史吗？", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("清空全部历史", role: .destructive) {

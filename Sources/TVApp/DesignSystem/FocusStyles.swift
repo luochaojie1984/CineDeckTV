@@ -43,15 +43,21 @@ public struct TVCardButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
                 .background(fillColor, in: shape)
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(.white.opacity(isFocused ? 0.97 : 0.08), lineWidth: isFocused ? 4 : 1))
-                .shadow(color: .black.opacity(isFocused ? 0.42 : 0.16), radius: isFocused ? 14 : 4, y: 6)
-                .overlay {
-                    if isFocused && focusedScale > 1 {
-                        shape.fill(LinearGradient(colors: [.white.opacity(0.14), .clear],
-                            startPoint: .topLeading, endPoint: .center)).allowsHitTesting(false)
+                .background {
+                    if isFocused {
+                        shape.fill(LinearGradient(colors: [accentTint.opacity(0.24),
+                                    TVTokens.Color.rose.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                 }
+                .clipShape(shape)
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(colors: isFocused ? [.white, accentTint, TVTokens.Color.amber, .white]
+                                                        : [.white.opacity(0.14), .white.opacity(0.034)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: isFocused ? 3 : 1)
+                }
+                .shadow(color: isFocused ? accentTint.opacity(0.16) : .clear, radius: 9, y: 3)
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : (isFocused ? focusedScale : 1)))
                 .offset(y: !reduceMotion && isFocused && focusedScale > 1 ? -4 : 0)
                 .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
@@ -82,8 +88,8 @@ public struct TVListRowButtonStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             configuration.label
-                .background(.white.opacity(isFocused ? 0.17 : 0.022), in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(isFocused ? 0.88 : 0), lineWidth: 2))
+                .background(accentTint.opacity(isFocused ? 0.19 : 0.025), in: shape)
+                .overlay(shape.strokeBorder(accentTint.opacity(isFocused ? 1 : 0), lineWidth: 2))
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.988 : 1))
                 .animation(reduceMotion ? nil : TVTokens.Motion.focus, value: isFocused)
                 .onChange(of: isFocused) { _, active in if active { UISoundPlayer.focusMove() } }
@@ -129,7 +135,7 @@ public struct TVPlayerOptionButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
                 .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.88)))
-                .background(shape.fill(isFocused ? Color.white : (isSelected ? accentTint.opacity(0.21) : Color.white.opacity(0.065))))
+                .background(shape.fill(isFocused ? TVTokens.Color.accent : (isSelected ? accentTint.opacity(0.19) : Color.white.opacity(0.065))))
                 .overlay(shape.strokeBorder(isSelected && !isFocused ? accentTint.opacity(0.66) : .clear, lineWidth: 1.5))
                 .clipShape(shape)
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : (isFocused ? 1.035 : 1)))

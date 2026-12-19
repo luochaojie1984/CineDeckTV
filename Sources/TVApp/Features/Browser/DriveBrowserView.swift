@@ -4,10 +4,7 @@ import NetworkVFS
 import MetadataKit
 import AppPreferences
 
-/// SMB / WebDAV 共享浏览器：
-/// - 默认采用「纯净横条列表排列」，齐整利落无冗余树干线；
-/// - 严格过滤字幕文件（.srt/.ass/.ssa/.vtt/.sub/.sup）及所有不可播放的非视频格式，仅展示共享文件夹与可播放视频；
-/// - 焦点严格约束在条目边框内，绝不越界裁切。
+/// A single, stable split view owns the focus path. Back changes directory, not view identity.
 public struct DriveBrowserView: View {
     @EnvironmentObject private var env: AppEnvironment
     @Binding public var selectedSource: MediaSourceConfig?
@@ -37,31 +34,10 @@ public struct DriveBrowserView: View {
     }
 
     public var body: some View {
-        NavigationStack(path: $navPath) {
-            DriveDirectoryPage(
-                source: activeSource,
-                currentPath: "/",
-                navPath: $navPath,
-                selectedSource: $selectedSource,
-                onPlay: onPlay,
-                onOpenSourcesManager: onOpenSourcesManager
-            )
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: String.self) { targetPath in
-                DriveDirectoryPage(
-                    source: activeSource,
-                    currentPath: targetPath,
-                    navPath: $navPath,
-                    selectedSource: $selectedSource,
-                    onPlay: onPlay,
-                    onOpenSourcesManager: onOpenSourcesManager
-                )
-                .toolbar(.hidden, for: .navigationBar)
-                .onExitCommand {
-                    if navPath.last == targetPath { navPath.removeLast() }
-                }
-            }
-        }
+        DriveDirectoryPage(source: activeSource, currentPath: navPath.last ?? "/",
+                           navPath: $navPath, selectedSource: $selectedSource,
+                           onPlay: onPlay, onOpenSourcesManager: onOpenSourcesManager,
+                           onBackToHome: onBackToHome)
         .onAppear {
             if !didRestoreInitialPath, let src = activeSource {
                 didRestoreInitialPath = true
@@ -113,6 +89,86 @@ private struct DriveDirectoryPage: View {
     @Binding var selectedSource: MediaSourceConfig?
     let onPlay: (MediaSourceConfig, VFSEntry) -> Void
     let onOpenSourcesManager: () -> Void
+    let onBackToHome: () -> Void
+
+    private struct Bookmark {
+        var path: String
+        var top: String?
+    }
+    private struct FocusTicket {
+        let id = UUID()
+        let path: String
+        let top: String?
+    }
+    @State private var bookmarks: [DirectoryIdentity: Bookmark] = [:]
+    @State private var firstVisible: String?
+    @State private var ticket: FocusTicket?
+    @State private var returningItem: String?
+    @State private var popTarget: String?
+    @State private var loadedDirectory: DirectoryIdentity?
+    @State private var entered = false
+    @State private var tabEntry = true
+    @FocusState private var managing: Bool
+    @FocusState private var recovery: Bool
+
+    private var location: DirectoryIdentity { DirectoryIdentity(source: source, path: currentPath) }
+    private func remember(_ item: VFSEntry) {
+        if bookmarks.count >= 128 && bookmarks[location] == nil, let key = bookmarks.keys.first {
+            bookmarks.removeValue(forKey: key)
+        }
+        bookmarks[location] = Bookmark(path: item.path, top: firstVisible)
+    }
+
+    private func enterRows(_ preferred: String? = nil) {
+        guard loadedDirectory == location, !visibleEntries.isEmpty else { return }
+        let memory = bookmarks[location]
+        let wanted = preferred ?? memory?.path
+        let row = visibleEntries.first { $0.path == wanted } ?? visibleEntries[0]
+        entered = true
+        let anchor = memory?.path == row.path ? memory?.top : nil
+        ticket = FocusTicket(path: row.path, top: anchor)
+    }
+
+    private func restoreFocus(_ proxy: ScrollViewProxy) async {
+        guard let target = ticket else { return }
+        let here = location
+        await Task.yield()
+        guard !Task.isCancelled, ticket?.id == target.id, here == location else { return }
+        if let top = target.top, visibleEntries.contains(where: { $0.path == top }) {
+            proxy.scrollTo(top, anchor: .top)
+        } else {
+            proxy.scrollTo(target.path, anchor: .center)
+        }
+        // Lazy rows become eligible only after the scroll transaction has been laid out.
+        for delay in [45, 95, 150] {
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled, ticket?.id == target.id, here == location else { return }
+            if highlightedPath == target.path { break }
+            highlightedPath = target.path
+        }
+        if ticket?.id == target.id { ticket = nil }
+    }
+
+    private func returnToRow() {
+        guard let path = returningItem else { return }
+        returningItem = nil
+        enterRows(path)
+    }
+
+    private func goBack() {
+        guard selectedDetailVideo == nil else { selectedDetailVideo = nil; return }
+        ticket = nil
+        if let folder = navPath.last {
+            popTarget = folder
+            entered = true
+            navPath.removeLast()
+        } else if mountFocus == nil && !managing, let source {
+            entered = false
+            mountFocus = source.id
+        } else {
+            onBackToHome()
+        }
+    }
 
     /// 默认横条列表排列（使用新 key 确保升级安装立即生效）。
     @AppStorage("cinedeck.browser.viewStyleV2") private var storedIsGrid = false
@@ -125,7 +181,6 @@ private struct DriveDirectoryPage: View {
     @State private var queuedPlayback: (MediaSourceConfig, VFSEntry)?
     @State private var didPreviewDetail = false
     @State private var directoryRequest = UUID()
-    @State private var displayedSource: MediaSourceConfig?
 
     /// 严格仅展示「文件夹」与「可播放视频」，自动隐藏字幕文件与不支持播放的杂项文件。
     @State private var visibleEntries: [VFSEntry] = []
@@ -169,7 +224,7 @@ private struct DriveDirectoryPage: View {
     }
 
     private var metadataLoadTrigger: String {
-        "\(source?.id.uuidString ?? "none")::\(currentPath)::\(effectiveMetadataEnabled)::\(entries.count)"
+        "\(source?.id.uuidString ?? "none")::\(currentPath)::\(effectiveMetadataEnabled)::\(entries.count)::\(loadedDirectory == location)::\(isLoading)"
     }
 
     private var isAtRoot: Bool {
@@ -190,13 +245,14 @@ private struct DriveDirectoryPage: View {
     var body: some View {
         VStack(spacing: 22) {
             GeometryReader { bounds in
-                let column = max(0, (bounds.size.width - 28) / 2)
-                HStack(alignment: .top, spacing: 28) {
-                    panel(width: column, height: bounds.size.height,
-                          title: "外部存储", subtitle: "\(env.sources.count) 个文件源") {
+                let available = max(0, bounds.size.width - 30)
+                let sidebar = min(available * 0.34, max(336, available * 0.26))
+                HStack(alignment: .top, spacing: 30) {
+                    panel(width: sidebar, height: bounds.size.height,
+                          title: "外部存储", subtitle: "\(env.sources.count)") {
                         mountedSources
                     }
-                    panel(width: column, height: bounds.size.height,
+                    panel(width: available - sidebar, height: bounds.size.height,
                           title: "目录", subtitle: source == nil ? "未连接" : breadcrumb) {
                         directory
                     }
@@ -206,12 +262,32 @@ private struct DriveDirectoryPage: View {
         }
         .padding(.horizontal, 92)
         .padding(.vertical, 26)
-        .defaultFocus($mountFocus, source?.id, priority: .userInitiated)
-        .task(id: DirectoryIdentity(source: source, path: currentPath)) {
+        .defaultFocus($mountFocus, !entered && isAtRoot ? source?.id : nil, priority: .userInitiated)
+        .onExitCommand(perform: goBack)
+        .onChange(of: mountFocus) { _, value in
+            if value != nil { tabEntry = false }
+        }
+        .onChange(of: highlightedPath) { _, path in
+            guard let path else { return }
+            if tabEntry && isAtRoot && !entered && ticket == nil, let source {
+                tabEntry = false
+                mountFocus = source.id
+                return
+            }
+            if ticket == nil || ticket?.path == path {
+                entered = true
+                tabEntry = false
+                bookmarks[location] = Bookmark(path: path, top: firstVisible)
+            }
+        }
+        .onChange(of: env.playerClosed) { _, _ in returnToRow() }
+        .task(id: location) {
+            guard loadedDirectory != location else { return }
             await loadDirectory()
         }
         .task(id: metadataLoadTrigger) {
-            guard effectiveMetadataEnabled, let source, !entries.isEmpty else {
+            guard !isLoading else { return }
+            guard loadedDirectory == location, effectiveMetadataEnabled, let source, !entries.isEmpty else {
                 metadataLoader.clearAndCancel()
                 return
             }
@@ -221,7 +297,7 @@ private struct DriveDirectoryPage: View {
             metadataLoader.cancelInFlight()
         }
         .fullScreenCover(item: $selectedDetailVideo, onDismiss: {
-            guard let (owner, item) = queuedPlayback else { return }
+            guard let (owner, item) = queuedPlayback else { returnToRow(); return }
             queuedPlayback = nil
             guard owner == source else { return }
             startVideo(owner, item)
@@ -245,9 +321,11 @@ private struct DriveDirectoryPage: View {
     private func panel<Content: View>(width: CGFloat, height: CGFloat,
                                        title: String, subtitle: String,
                                        @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 22) {
-                Text(title).font(TVTokens.Typography.sectionTitle).fixedSize()
+        let shell = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 18) {
+                Capsule().fill(TVTokens.Color.amber).frame(width: 4, height: 23)
+                Text(title).font(.system(size: 27, weight: .semibold)).fixedSize()
                 Spacer(minLength: 0)
                 Text(subtitle).font(TVTokens.Typography.secondary)
                     .lineLimit(1).truncationMode(.middle)
@@ -258,9 +336,12 @@ private struct DriveDirectoryPage: View {
             content()
         }
         .frame(width: width, height: height, alignment: .topLeading)
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 28))
-        .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.13)))
-        .clipShape(RoundedRectangle(cornerRadius: 28))
+        .background(shell.fill(LinearGradient(colors: [TVTokens.Color.rose.opacity(0.105),
+                                                      .black.opacity(0.15)],
+                              startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .overlay(shell.strokeBorder(LinearGradient(colors: [TVTokens.Color.accent.opacity(0.24),
+                                  .white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)))
+        .clipShape(shell)
         .focusSection()
     }
 
@@ -271,16 +352,19 @@ private struct DriveDirectoryPage: View {
                     let current = mount.id == source?.id
                     Button {
                         if current {
-                            highlightedPath = visibleEntries.first?.path
+                            if visibleEntries.isEmpty { recovery = true } else { enterRows() }
                         } else {
+                            ticket = nil
+                            popTarget = nil
+                            entered = true
                             selectedSource = mount
                         }
                     } label: {
-                        HStack(spacing: 20) {
+                        HStack(spacing: 13) {
                             Image(systemName: mount.kind == .smb ? "externaldrive.fill" : "globe")
-                                .font(.system(size: 32)).frame(width: 60, height: 62)
+                                .foregroundStyle(TVTokens.Color.accent).font(.system(size: 26)).frame(width: 38, height: 62)
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(mount.name).font(.system(size: 24, weight: .semibold))
+                                Text(mount.name).font(.system(size: 23, weight: .medium)).minimumScaleFactor(0.78)
                                 Text("\(mount.kind.displayName)   ·   \(mount.host)   \(mount.sharePath)")
                                     .font(.system(size: 17)).foregroundStyle(TVTokens.Color.secondaryText)
                             }
@@ -306,6 +390,7 @@ private struct DriveDirectoryPage: View {
                         .frame(maxWidth: .infinity).frame(height: 76)
                 }
                 .buttonStyle(TVCardButtonStyle(cornerRadius: 18, focusedScale: 1))
+                .focused($managing)
                 .accessibilityIdentifier("browser.manage")
             }
             .padding(12)
@@ -315,18 +400,24 @@ private struct DriveDirectoryPage: View {
     @ViewBuilder
     private var directory: some View {
         if let source {
-            if let errorMessage {
+            if loadedDirectory != location {
+                ProgressView("正在读取目录…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let errorMessage {
                 errorCard(errorMessage, source: source)
             } else if isLoading && entries.isEmpty {
                 ProgressView("正在读取共享目录…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if visibleEntries.isEmpty {
                 emptyFolderCard
             } else {
-                ScrollView {
-                    if effectiveIsGrid { gridContent(source: source) }
-                    else { listContent(source: source) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        if effectiveIsGrid { gridContent(source: source) }
+                        else { listContent(source: source) }
+                    }
+                    .scrollPosition(id: $firstVisible, anchor: .top)
+                    .id(location)
+                    .task(id: ticket?.id) { await restoreFocus(proxy) }
                 }
-                .id(source.id)
             }
         } else {
             noSourceCard
@@ -337,7 +428,7 @@ private struct DriveDirectoryPage: View {
         HStack(spacing: 16) {
             if !isAtRoot {
                 Button {
-                    if !navPath.isEmpty { navPath.removeLast() }
+                    goBack()
                 } label: {
                     Label("返回上级", systemImage: "chevron.left")
                         .font(TVTokens.Typography.button)
@@ -361,7 +452,11 @@ private struct DriveDirectoryPage: View {
                     ForEach(DirectoryOrder.allCases, id: \.self) { option in
                         Button {
                             order = option
-                            updateIndex()
+                        updateIndex()
+                        if let path = bookmarks[location]?.path {
+                            bookmarks[location] = Bookmark(path: path, top: nil)
+                            enterRows(path)
+                        }
                         } label: {
                             Label(option.rawValue, systemImage: order == option ? "checkmark" : "arrow.up.arrow.down")
                         }
@@ -396,6 +491,7 @@ private struct DriveDirectoryPage: View {
                 Button {
                     withAnimation(TVTokens.Motion.panel) {
                         storedIsGrid.toggle()
+                        if let path = bookmarks[location]?.path { enterRows(path) }
                     }
                 } label: {
                     Label(effectiveIsGrid ? "列表" : "网格", systemImage: effectiveIsGrid ? "list.bullet" : "square.grid.2x2")
@@ -428,15 +524,17 @@ private struct DriveDirectoryPage: View {
                 libraryButton(item, source: source, grid: false)
             }
         }
+        .scrollTargetLayout()
         .padding(12)
     }
 
     private func gridContent(source: MediaSourceConfig) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 2), spacing: 18) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: 3), spacing: 18) {
             ForEach(visibleEntries) { item in
                 libraryButton(item, source: source, grid: true)
             }
         }
+        .scrollTargetLayout()
         .padding(14)
     }
 
@@ -449,11 +547,13 @@ private struct DriveDirectoryPage: View {
         let dup = effectiveMetadataEnabled ? metadataLoader.duplicateMap[item.path] : nil
         let subCount = effectiveMetadataEnabled ? (metadataLoader.matchesByPath[item.path]?.subtitleCount ?? 0) : 0
         let info = item.isDirectory ? "文件夹" : [
+            item.badges.prefix(3).joined(separator: "  "),
             (item.name as NSString).pathExtension.uppercased(),
             formatSize(item.size),
             subCount > 0 ? "\(subCount) 字幕" : "",
             dup.map { "版本 \($0.index)/\($0.total)" } ?? ""
         ].filter { !$0.isEmpty }.joined(separator: "   ·   ")
+        let favorite = env.isFavorite(source: source.id, path: item.path)
         return Button {
             open(item, source: source, hasRichCard: rich)
         } label: {
@@ -470,7 +570,7 @@ private struct DriveDirectoryPage: View {
                     if let record {
                         TVProgressBar(progress: record.progress, height: 4)
                     }
-                    Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                    Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     Text(info).font(.system(size: 17)).lineLimit(1).foregroundStyle(TVTokens.Color.secondaryText)
                 }
                 .padding(16)
@@ -491,8 +591,14 @@ private struct DriveDirectoryPage: View {
                         Text(info).font(.system(size: 17)).foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
                     }
                     Spacer(minLength: 8)
+                    if favorite { Image(systemName: "heart.fill").foregroundStyle(TVTokens.Color.accent) }
                     if let record {
-                        Text("\(Int(record.progress * 100))%").font(.system(size: 18, weight: .medium)).monospacedDigit()
+                        if record.progress >= 0.97 {
+                            Label("已看", systemImage: "checkmark.circle")
+                                .font(.system(size: 18)).foregroundStyle(TVTokens.Color.accent)
+                        } else {
+                            Text("\(Int(record.progress * 100))%").font(.system(size: 18, weight: .medium)).monospacedDigit()
+                        }
                     }
                     Image(systemName: item.isDirectory ? "chevron.right" : (rich ? "info.circle" : "play.fill"))
                         .font(.system(size: 18)).foregroundStyle(.white.opacity(0.62))
@@ -502,13 +608,25 @@ private struct DriveDirectoryPage: View {
         }
         .buttonStyle(TVCardButtonStyle(cornerRadius: 18, fillColor: .white.opacity(0.04), focusedScale: grid ? 1.025 : 1))
         .focused($highlightedPath, equals: item.path)
-        .accessibilityIdentifier("browser.row")
+        .accessibilityIdentifier(item.path == visibleEntries.first?.path ? "browser.row" : "browser.entry")
+        .id(item.path)
+        .contextMenu {
+            if item.isVideo {
+                Button("播放") { startVideo(source, item) }
+                Button(favorite ? "取消收藏" : "加入收藏") {
+                    env.toggleFavorite(PlaybackRecord(sourceID: source.id, path: item.path, title: item.name,
+                                                       position: 0, duration: 0))
+                }
+            }
+        }
         .onPlayPauseCommand(perform: item.isVideo ? {
             startVideo(source, item)
         } : nil)
     }
 
     private func startVideo(_ source: MediaSourceConfig, _ item: VFSEntry) {
+        remember(item)
+        returningItem = item.path
         metadataLoader.cancelInFlight()
         onPlay(source, item)
     }
@@ -522,9 +640,10 @@ private struct DriveDirectoryPage: View {
                 .font(TVTokens.Typography.sectionTitle)
             if !isAtRoot {
                 Button("返回上级目录") {
-                    if !navPath.isEmpty { navPath.removeLast() }
+                    goBack()
                 }
                 .tvAdaptiveGlassButtonStyle(prominent: true)
+                .focused($recovery)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -568,7 +687,8 @@ private struct DriveDirectoryPage: View {
                             await loadDirectory()
                         }
                     }
-                    .tvAdaptiveGlassButtonStyle(prominent: true)
+                .tvAdaptiveGlassButtonStyle(prominent: true)
+                .focused($recovery)
                     Button("修改服务器配置", action: onOpenSourcesManager)
                         .tvAdaptiveGlassButtonStyle()
                 }
@@ -579,11 +699,15 @@ private struct DriveDirectoryPage: View {
     }
 
     private func open(_ entry: VFSEntry, source: MediaSourceConfig, hasRichCard: Bool = false) {
+        remember(entry)
         if entry.isDirectory {
+            ticket = nil
+            entered = true
             metadataLoader.cancelInFlight()
             navPath.append(entry.path)
         } else if entry.isVideo {
             if hasRichCard && effectiveMetadataEnabled {
+                returningItem = entry.path
                 selectedDetailVideo = entry
             } else {
                 startVideo(source, entry)
@@ -619,16 +743,21 @@ private struct DriveDirectoryPage: View {
     private func loadDirectory() async {
         let request = UUID()
         directoryRequest = request
-        if displayedSource != source {
+        let destination = location
+        let navigating = loadedDirectory != destination
+        if navigating {
+            loadedDirectory = nil
+            ticket = nil
+            firstVisible = nil
             metadataLoader.clearAndCancel()
             entries = []
             updateIndex()
-            displayedSource = source
         }
         defer { if directoryRequest == request { isLoading = false } }
         guard let source else {
             entries = []
             updateIndex()
+            loadedDirectory = destination
             errorMessage = nil
             return
         }
@@ -637,16 +766,24 @@ private struct DriveDirectoryPage: View {
         do {
             let provider = try await env.provider(for: source)
             let loaded = try await provider.list(path: currentPath)
-            guard !Task.isCancelled, directoryRequest == request else { return }
+            guard !Task.isCancelled, directoryRequest == request, destination == location else { return }
             entries = loaded
+            loadedDirectory = destination
             updateIndex()
             if env.previewScenario == .detail && !didPreviewDetail {
+                returningItem = visibleEntries.first(where: { $0.isVideo })?.path
                 didPreviewDetail = true
                 selectedDetailVideo = visibleEntries.first(where: { $0.isVideo })
+            } else if navigating && (entered || !isAtRoot || popTarget != nil) {
+                let target = popTarget
+                popTarget = nil
+                if visibleEntries.isEmpty { recovery = true } else { enterRows(target) }
             }
         } catch {
-            guard !Task.isCancelled, directoryRequest == request else { return }
+            guard !Task.isCancelled, directoryRequest == request, destination == location else { return }
+            loadedDirectory = destination
             errorMessage = error.localizedDescription
+            if !isAtRoot { recovery = true }
         }
     }
 

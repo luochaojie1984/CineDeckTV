@@ -19,9 +19,9 @@ public enum TVTokens {
     }
 
     public enum Typography {
-        public static let pageTitle = Font.system(size: 44, weight: .heavy, design: .rounded)
-        public static let sectionTitle = Font.system(size: 32, weight: .bold, design: .rounded)
-        public static let directoryTitle = Font.system(size: 34, weight: .bold, design: .rounded)
+        public static let pageTitle = Font.system(size: 46, weight: .semibold)
+        public static let sectionTitle = Font.system(size: 30, weight: .semibold)
+        public static let directoryTitle = Font.system(size: 32, weight: .medium)
         public static let listPrimary = Font.system(size: 28, weight: .semibold)
         public static let gridPrimary = Font.system(size: 25, weight: .bold)
         public static let secondary = Font.system(size: 21, weight: .medium)
@@ -42,19 +42,21 @@ public enum TVTokens {
     }
 
     public enum Color {
-        public static let backgroundTop = SwiftUI.Color(red: 0.084, green: 0.066, blue: 0.129)
-        public static let backgroundMid = SwiftUI.Color(red: 0.047, green: 0.038, blue: 0.077)
-        public static let backgroundBottom = SwiftUI.Color(red: 0.010, green: 0.012, blue: 0.020)
-        public static let accent = SwiftUI.Color(red: 0.99, green: 0.87, blue: 0.66)
-        public static let violet = SwiftUI.Color(red: 0.73, green: 0.60, blue: 0.98)
-        public static let amber = SwiftUI.Color(red: 0.90, green: 0.77, blue: 0.55)
+        public static let backgroundTop = SwiftUI.Color(red: 0.106, green: 0.063, blue: 0.149)
+        public static let backgroundMid = SwiftUI.Color(red: 0.082, green: 0.044, blue: 0.112)
+        public static let backgroundBottom = SwiftUI.Color(red: 0.051, green: 0.031, blue: 0.071)
+        public static let ivory = SwiftUI.Color(red: 0.965, green: 0.938, blue: 0.911)
+        public static let accent = SwiftUI.Color(red: 0.961, green: 0.863, blue: 0.663)
+        public static let violet = SwiftUI.Color(red: 0.764, green: 0.618, blue: 0.841)
+        public static let rose = SwiftUI.Color(red: 0.661, green: 0.357, blue: 0.471)
+        public static let amber = SwiftUI.Color(red: 0.847, green: 0.718, blue: 0.475)
         public static let coral = SwiftUI.Color(red: 1, green: 0.55, blue: 0.46)
         public static let emerald = SwiftUI.Color(red: 0.54, green: 0.84, blue: 0.74)
         public static let indigo = SwiftUI.Color(red: 0.59, green: 0.70, blue: 0.84)
         public static let folderTint = SwiftUI.Color(red: 0.83, green: 0.87, blue: 0.92)
-        public static let cardSurface = SwiftUI.Color.white.opacity(0.055)
-        public static let secondaryText = SwiftUI.Color.white.opacity(0.73)
-        public static let tertiaryText = SwiftUI.Color.white.opacity(0.59)
+        public static let cardSurface = SwiftUI.Color(red: 0.68, green: 0.45, blue: 0.65).opacity(0.105)
+        public static let secondaryText = SwiftUI.Color(red: 0.798, green: 0.739, blue: 0.801)
+        public static let tertiaryText = SwiftUI.Color(red: 0.707, green: 0.641, blue: 0.716)
     }
 
     public enum Motion {
@@ -91,10 +93,37 @@ public struct CinemaAmbientBackdrop: View {
     public var body: some View {
         TVTokens.backgroundGradient
             .overlay {
-                RadialGradient(colors: [TVTokens.Color.violet.opacity(0.17), .clear],
-                               center: .topTrailing, startRadius: 0, endRadius: 1200)
-                RadialGradient(colors: [TVTokens.Color.amber.opacity(0.08), .clear],
-                               center: .bottomLeading, startRadius: 0, endRadius: 880)
+                RadialGradient(colors: [TVTokens.Color.rose.opacity(0.28), .clear],
+                               center: UnitPoint(x: 0.92, y: 0.14), startRadius: 0, endRadius: 1030)
+                RadialGradient(colors: [Color.purple.opacity(0.093), .clear],
+                               center: .bottomLeading, startRadius: 0, endRadius: 860)
+                // Static silk contours. No blur passes, timers or full-screen animation during playback.
+                Canvas { context, size in
+                    let w = size.width, h = size.height
+                    let edge = Gradient(colors: [.clear, TVTokens.Color.rose.opacity(0.38),
+                                                 TVTokens.Color.accent.opacity(0.76), .clear])
+                    for i in 0..<13 {
+                        let t = CGFloat(i) / 12
+                        var arc = Path()
+                        arc.move(to: CGPoint(x: w * 0.30, y: h * (0.70 + t * 0.07)))
+                        arc.addCurve(to: CGPoint(x: w * 1.08, y: h * (0.06 + t * 0.37)),
+                                     control1: CGPoint(x: w * 0.75, y: h * (0.75 + t * 0.25)),
+                                     control2: CGPoint(x: w * (0.72 + t * 0.22), y: h * 0.24))
+                        context.stroke(arc, with: .linearGradient(edge,
+                            startPoint: CGPoint(x: w * 0.44, y: h * 0.75),
+                            endPoint: CGPoint(x: w, y: h * 0.07)), lineWidth: i == 0 ? 1.3 : 0.28)
+                        if i == 0 {
+                            arc.addLine(to: CGPoint(x: w * 1.08, y: h))
+                            arc.addLine(to: CGPoint(x: 0, y: h))
+                            arc.closeSubpath()
+                            context.fill(arc, with: .linearGradient(Gradient(colors: [
+                                TVTokens.Color.rose.opacity(0.20), .clear]),
+                                startPoint: CGPoint(x: w, y: 0), endPoint: CGPoint(x: w * 0.66, y: h * 0.74)))
+                        }
+                    }
+                }
+                .opacity(palette == .home ? 0.82 : 0.30)
+                .accessibilityHidden(true)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)

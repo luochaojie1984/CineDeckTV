@@ -8,6 +8,7 @@ enum MainTab: Hashable {
     case history
     case sources
     case settings
+    case favorites
 }
 
 struct RootView: View {
@@ -25,7 +26,7 @@ struct RootView: View {
         switch selectedTab {
         case .home: return .home
         case .browser: return .browser
-        case .history: return .history
+        case .history, .favorites: return .history
         case .sources: return .sources
         case .settings: return .settings
         }
@@ -36,7 +37,8 @@ struct RootView: View {
         switch selectedTab {
         case .home:
             return false // 首页按返回可正常退出到 Apple TV 桌面
-        case .browser, .history, .sources, .settings:
+        case .browser, .settings: return false
+        case .history, .favorites, .sources:
             return true
         }
     }
@@ -98,6 +100,14 @@ struct RootView: View {
                 .tabItem { Label("历史", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") }
                 .tag(MainTab.history)
 
+                HistoryView(favorites: true, onResumeRecord: { resumePlayback(for: $0) },
+                            onOpenSource: { source in
+                                selectedSource = source
+                                selectedTab = .browser
+                            })
+                .tabItem { Label("收藏", systemImage: "heart") }
+                .tag(MainTab.favorites)
+
                 SourceManagerView(
                     prefillHost: $pendingBonjourHost,
                     prefillKind: $pendingBonjourKind,
@@ -110,20 +120,19 @@ struct RootView: View {
                 .tabItem { Label("文件源", systemImage: "server.rack") }
                 .tag(MainTab.sources)
 
-                AppSettingsView()
+                AppSettingsView(onBack: { selectedTab = .home })
                     .tabItem { Label("设置", systemImage: "slider.horizontal.3") }
                     .tag(MainTab.settings)
             }
             .tabViewStyle(.automatic)
+            .foregroundStyle(TVTokens.Color.ivory)
             .onExitCommand(perform: shouldInterceptRootMenuBack ? {
-                if selectedTab == .browser, !browserNavPath.isEmpty {
-                    browserNavPath.removeLast()
-                } else {
-                    withAnimation(TVTokens.Motion.focus) { selectedTab = .home }
-                }
+                withAnimation(TVTokens.Motion.focus) { selectedTab = .home }
             } : nil)
         }
-        .fullScreenCover(item: $playingTarget) { target in
+        .fullScreenCover(item: $playingTarget, onDismiss: {
+            env.playerClosed = UUID()
+        }) { target in
             PlayerScreenView(
                 source: target.source,
                 entry: target.entry,

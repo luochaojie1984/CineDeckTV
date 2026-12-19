@@ -32,7 +32,7 @@ public struct SourceManagerView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(alignment: .center) {
-                    Text("服务器").font(.system(size: 50, weight: .bold))
+                    Text("文件源").font(TVTokens.Typography.pageTitle)
                     Spacer()
                     Button {
                         editingConfig = nil
@@ -88,7 +88,8 @@ public struct SourceManagerView: View {
                         .focusSection()
                         Divider().frame(height: 534)
                         if let current = env.sources.first(where: { $0.id == inspectedID }) ?? env.sources.first {
-                            sourceCard(current)
+                        sourceCard(current)
+                            .onExitCommand(perform: isModalPresented ? nil : { sourceFocus = current.id })
                         }
                     }
                     .onChange(of: sourceFocus) { _, next in
@@ -99,7 +100,16 @@ public struct SourceManagerView: View {
             .padding(.horizontal, 100)
             .padding(.vertical, 32)
         }
-        .onAppear { applyPrefillIfNeeded() }
+        .onAppear {
+            inspectedID = inspectedID ?? env.sources.first?.id
+            applyPrefillIfNeeded()
+        }
+        .onChange(of: env.sources) { _, sources in
+            if !sources.contains(where: { $0.id == inspectedID }) {
+                inspectedID = sources.first?.id
+                sourceFocus = inspectedID
+            }
+        }
         .onChange(of: prefillHost) { _, _ in applyPrefillIfNeeded() }
         .onChange(of: isCreatingNew) { _, _ in syncModalFlag() }
         .onChange(of: editingConfig?.id) { _, _ in syncModalFlag() }

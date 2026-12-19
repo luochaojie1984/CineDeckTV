@@ -8,7 +8,7 @@ public enum UISoundPlayer {
 
     private static func cue(_ name: String, gap: TimeInterval) {
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastCue > gap, !UserDefaults.standard.bool(forKey: "cinedeck.quietUI") else { return }
+        guard (name != "Glide" || now - lastCue > gap), !UserDefaults.standard.bool(forKey: "cinedeck.quietUI") else { return }
         if sounds[name] == nil {
             guard let url = Bundle.main.url(forResource: name, withExtension: "wav") else { return }
             var id: SystemSoundID = 0
@@ -21,7 +21,7 @@ public enum UISoundPlayer {
         }
     }
 
-    public static func focusMove() { cue("Glide", gap: 0.095) }
+    public static func focusMove() { cue("Glide", gap: 0.135) }
     public static func select() { cue("Confirm", gap: 0.035) }
     public static func error() { cue("Notice", gap: 0) }
 }

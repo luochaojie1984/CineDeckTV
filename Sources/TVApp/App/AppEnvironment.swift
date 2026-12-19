@@ -76,6 +76,25 @@ public final class AppEnvironment: ObservableObject {
     @Published public private(set) var sources: [MediaSourceConfig]
     @Published public private(set) var history: [PlaybackRecord]
     @Published public var lastError: String?
+    @Published var playerClosed = UUID()
+    @Published private(set) var favorites: [PlaybackRecord] = []
+    private static let favoritesKey = "cinedeck.minimal.favorites.v1"
+
+    func isFavorite(source: UUID, path: String) -> Bool {
+        favorites.contains { $0.sourceID == source && $0.path == path }
+    }
+
+    func toggleFavorite(_ record: PlaybackRecord) {
+        if let index = favorites.firstIndex(where: { $0.id == record.id }) {
+            favorites.remove(at: index)
+        } else {
+            favorites.insert(PlaybackRecord(sourceID: record.sourceID, path: record.path,
+                title: record.title, position: 0, duration: 0), at: 0)
+        }
+        if previewScenario == nil, let data = try? JSONEncoder().encode(favorites) {
+            UserDefaults.standard.set(data, forKey: Self.favoritesKey)
+        }
+    }
 
     public let previewScenario: PreviewScenario?
     public let smokeTestPlayback: SmokeTestPlaybackConfig?
@@ -111,6 +130,10 @@ public final class AppEnvironment: ObservableObject {
             self.settings = settingsStore.load()
             self.sources = sourceStore.load()
             self.history = historyStore.load()
+            if let saved = UserDefaults.standard.data(forKey: Self.favoritesKey),
+               let records = try? JSONDecoder().decode([PlaybackRecord].self, from: saved) {
+                self.favorites = records
+            }
         }
     }
 
@@ -287,7 +310,16 @@ private actor PreviewVFSProvider: VFSProvider {
     func disconnect() async {}
 
     func list(path: String) async throws -> [VFSEntry] {
-        [
+        if path != "/" {
+            let stem = path + "/"
+            if path == "/自然纪录片合集" {
+                return [VFSEntry(path: stem + "山川", name: "山川", isDirectory: true,
+                                 size: 0, modifiedAt: nil)]
+            }
+            return [VFSEntry(path: stem + "远方.mkv", name: "远方.mkv", isDirectory: false,
+                             size: 1_048_576, modifiedAt: nil)]
+        }
+        return [
             VFSEntry(path: "/4K科幻精选", name: "4K科幻精选", isDirectory: true, size: 0, modifiedAt: Date()),
             VFSEntry(path: "/自然纪录片合集", name: "自然纪录片合集", isDirectory: true, size: 0, modifiedAt: Date()),
             VFSEntry(path: "/星际穿越 (2014) 2160p HDR10 中字.mkv", name: "星际穿越 (2014) 2160p HDR10 中字.mkv", isDirectory: false, size: 24_850_120_400, modifiedAt: Date()),

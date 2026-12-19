@@ -40,8 +40,14 @@ struct PremiereStyle: ButtonStyle {
                 .font(.system(size: 26, weight: .semibold))
                 .padding(.horizontal, 38).padding(.vertical, 17)
                 .foregroundStyle(focused ? Color.black : Color.white)
-                .background(focused ? Color.white : Color.white.opacity(0.18), in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.24)))
+                .background {
+                    Capsule().fill(LinearGradient(colors: focused
+                        ? [Color(red: 1, green: 0.94, blue: 0.80), TVTokens.Color.accent, TVTokens.Color.amber]
+                        : [.white.opacity(0.13), .white.opacity(0.055)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+                .overlay(Capsule().strokeBorder(TVTokens.Color.accent.opacity(focused ? 0.95 : 0.24)))
+                .shadow(color: TVTokens.Color.amber.opacity(focused ? 0.24 : 0), radius: 12, y: 5)
                 .scaleEffect(reduced ? 1 : (config.isPressed ? 0.97 : (focused ? 1.055 : 1)))
                 .animation(reduced ? nil : TVTokens.Motion.focus, value: focused)
                 .onChange(of: focused) { _, active in if active { UISoundPlayer.focusMove() } }

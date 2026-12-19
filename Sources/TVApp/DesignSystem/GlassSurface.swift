@@ -26,9 +26,9 @@ public extension View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         self.background {
             shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(Color(white: 0.052).opacity(clear ? 0.52 : 0.76)))
+                .overlay(shape.fill(TVTokens.Color.backgroundTop.opacity(clear ? 0.52 : 0.76)))
                 .overlay(shape.fill((tint ?? .clear).opacity(0.14)))
-                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.26), .white.opacity(0.08)],
+                .overlay(shape.strokeBorder(LinearGradient(colors: [TVTokens.Color.accent.opacity(0.23), .white.opacity(0.065)],
                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1))
         }
     }
