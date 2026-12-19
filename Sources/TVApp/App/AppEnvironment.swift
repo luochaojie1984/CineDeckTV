@@ -139,37 +139,48 @@ public final class AppEnvironment: ObservableObject {
     }
 
     public func update(settings newValue: AppSettings) {
+        if previewScenario == nil {
+            do { try settingsStore.save(newValue) }
+            catch {
+                lastError = "设置无法写入，已保留原设置。请检查 Apple TV 可用空间。"
+                return
+            }
+        }
         settings = newValue
-        guard previewScenario == nil else { return }
-        try? settingsStore.save(newValue)
     }
 
-    public func upsert(source: MediaSourceConfig, password: String?) {
+    public func upsert(source: MediaSourceConfig, password: String?) throws {
         var list = sources
         if let idx = list.firstIndex(where: { $0.id == source.id }) {
             list[idx] = source
         } else {
             list.append(source)
         }
-        sources = list
-        providers[source.id] = nil
-        guard previewScenario == nil else { return }
-        do {
+        if previewScenario == nil {
             try sourceStore.save(list)
-            if let password, !password.isEmpty {
-                try KeychainCredentialStore.save(password: password, accountID: source.id.uuidString)
+            if !source.enableAnonymous, let password, !password.isEmpty {
+                do { try KeychainCredentialStore.save(password: password, accountID: source.id.uuidString) }
+                catch {
+                    // A credential failure must not silently attach old credentials to a new host.
+                    do { try sourceStore.save(sources) }
+                    catch { lastError = "恢复服务器列表失败，请核对已保存的连接。" }
+                    throw error
+                }
             }
-        } catch {
-            lastError = error.localizedDescription
         }
+        providers[source.id] = nil
+        sources = list
     }
 
     public func remove(source: MediaSourceConfig) {
-        sources.removeAll { $0.id == source.id }
+        let list = sources.filter { $0.id != source.id }
+        if previewScenario == nil {
+            do { try sourceStore.save(list) }
+            catch { lastError = "未能移除服务器，已保留原设置和凭据。"; return }
+            KeychainCredentialStore.delete(accountID: source.id.uuidString)
+        }
         providers[source.id] = nil
-        guard previewScenario == nil else { return }
-        try? sourceStore.save(sources)
-        KeychainCredentialStore.delete(accountID: source.id.uuidString)
+        sources = list
     }
 
     public func hasSavedPassword(for sourceID: UUID) -> Bool {
@@ -185,7 +196,7 @@ public final class AppEnvironment: ObservableObject {
             return PreviewVFSProvider(source: source)
         }
         if let cached = providers[source.id] { return cached }
-        let password = KeychainCredentialStore.password(accountID: source.id.uuidString)
+        let password = source.enableAnonymous ? nil : KeychainCredentialStore.password(accountID: source.id.uuidString)
         let provider: any VFSProvider
         switch source.kind {
         case .smb:

@@ -161,6 +161,8 @@ struct CinemaView: View {
     @EnvironmentObject private var env: AppEnvironment
     let onPlay: (MediaSourceConfig, VFSEntry) -> Void
     let onHome: () -> Void
+    @Binding var requestHeaderFocus: Bool
+    let backEvent: Int
     @StateObject private var model = TheaterModel()
     @State private var code = ""
     @State private var search = ""
@@ -207,15 +209,20 @@ struct CinemaView: View {
         .onAppear {
             if env.previewScenario != .home { model.start(preview: preview) }
         }
-        .defaultFocus($homeFocus, !model.paired)
+        .defaultFocus($homeFocus, !model.paired || requestHeaderFocus, priority: .userInitiated)
+        .task(id: requestHeaderFocus) {
+            // The TabView selects the item before it installs the destination's
+            // focus environment. Hand off after the transition, once per shortcut.
+            guard requestHeaderFocus else { return }
+            do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+            guard !Task.isCancelled, requestHeaderFocus else { return }
+            requestHeaderFocus = false
+            homeFocus = true
+        }
         .onChange(of: model.filters) { _, filters in search = filters["q"] ?? "" }
         .task(id: model.paired) { if !preview { await model.monitor() } }
-        .onExitCommand {
-            if selected != nil { selected = nil }
-            else if !model.filters.isEmpty || model.offset > 0 || !search.isEmpty {
-                search = ""; model.filters = [:]; model.requestPage()
-            } else { onHome() }
-        }
+        .onExitCommand(perform: handleBack)
+        .onChange(of: backEvent) { _, _ in handleBack() }
         .fullScreenCover(item: $selected, onDismiss: {
             if let choice = queued {
                 queued = nil
@@ -227,6 +234,13 @@ struct CinemaView: View {
         .onChange(of: env.playerClosed) { _, _ in
             if let lastFilm { focused = lastFilm }
         }
+    }
+
+    private func handleBack() {
+        if selected != nil { selected = nil }
+        else if !model.filters.isEmpty || model.offset > 0 || !search.isEmpty {
+            search = ""; model.filters = [:]; model.requestPage()
+        } else { onHome() }
     }
 
     private var pairing: some View {
@@ -254,6 +268,7 @@ struct CinemaView: View {
     @ViewBuilder private var library: some View {
         HStack(spacing: 18) {
             TextField("片名、番号、演员", text: $search).frame(minWidth: 220, maxWidth: 360)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .onSubmit { apply("q", search) }
             Button("搜索") { apply("q", search) }.buttonStyle(PremiereStyle())
             facet("genre","类型")
@@ -295,12 +310,16 @@ struct CinemaView: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 5), spacing: 24) {
-                    // Equal height within a row, without adding placeholder artwork.
+                    let mixedArt = model.page?.items.contains { $0.poster.hasPrefix("https://") } == true
                     ForEach(model.page?.items ?? []) { film in
                         Button {
                             lastFilm = film.id
                             selected = film
-                        } label: { CinemaTile(film: film) }
+                        } label: {
+                            CinemaTile(film: film)
+                                .frame(maxWidth: .infinity, minHeight: mixedArt ? 386 : 122, alignment: .center)
+                                .contentShape(Rectangle())
+                        }
                         .buttonStyle(TVCardButtonStyle(cornerRadius: 20, focusedScale: 1.028))
                         .focused($focused, equals: film.id)
                         .accessibilityIdentifier("cinema.film")
@@ -378,7 +397,7 @@ private struct CinemaTile: View {
                 .multilineTextAlignment(.leading).truncationMode(.middle)
             Text([film.year, film.actors.first ?? "", film.versions.count > 1 ? "\(film.versions.count) 个版本" : film.number]
                 .filter { !$0.isEmpty }.joined(separator: "  ·  "))
-                .font(.system(size: 18)).lineLimit(1).foregroundStyle(TVTokens.Color.accent)
+                .font(.system(size: 18)).lineLimit(1).truncationMode(.middle).foregroundStyle(TVTokens.Color.accent)
         }.padding(17).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

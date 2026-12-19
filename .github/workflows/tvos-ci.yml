@@ -83,7 +83,7 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.9.5" and str(build_ver) == "23", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.9.5" and str(build_ver) == "24", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"

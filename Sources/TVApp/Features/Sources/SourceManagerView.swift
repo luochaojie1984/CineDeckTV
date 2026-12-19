@@ -286,14 +286,14 @@ private struct SourceEditorSheet: View {
                         .font(TVTokens.Typography.secondary)
                         .frame(width: 220, alignment: .leading)
                     Button("SMB (局域网共享)") {
-                        kind = .smb
-                        if existing == nil { port = "445"; useTLS = false }
+                    if kind != .smb { port = "445"; useTLS = false }
+                    kind = .smb
                     }
                     .tvAdaptiveGlassButtonStyle(prominent: kind == .smb)
 
                     Button("WebDAV") {
-                        kind = .webdav
-                        if existing == nil { port = useTLS ? "443" : "80" }
+                    if kind != .webdav { port = useTLS ? "443" : "80" }
+                    kind = .webdav
                     }
                     .tvAdaptiveGlassButtonStyle(prominent: kind == .webdav)
                 }
@@ -319,6 +319,11 @@ private struct SourceEditorSheet: View {
 
                 if kind == .webdav {
                     Toggle("启用 HTTPS (TLS)", isOn: $useTLS)
+                        .onChange(of: useTLS) { previous, current in
+                            if kind == .webdav && port == (previous ? "443" : "80") {
+                                port = current ? "443" : "80"
+                            }
+                        }
                         .font(TVTokens.Typography.secondary)
                 }
 
@@ -347,6 +352,7 @@ private struct SourceEditorSheet: View {
                             if saveValidated() != nil { dismiss() }
                         }
                         .tvAdaptiveGlassButtonStyle()
+                    .disabled(isTesting)
 
                         Button("保存并打开") {
                             if let saved = saveValidated() {
@@ -355,6 +361,7 @@ private struct SourceEditorSheet: View {
                             }
                         }
                         .tvAdaptiveGlassButtonStyle(prominent: true)
+                    .disabled(isTesting)
 
                         Spacer()
 
@@ -415,15 +422,19 @@ private struct SourceEditorSheet: View {
             }
         }
         while cleanHost.hasSuffix("/") { cleanHost.removeLast() }
-        var parsedPort = Int(port.trimmingCharacters(in: .whitespacesAndNewlines))
-        if let colonIdx = cleanHost.lastIndex(of: ":"), !cleanHost.contains("]") {
+        let field = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parsedPort = Int(field)
+        if !field.isEmpty && !(1...65535).contains(parsedPort ?? 0) { return nil }
+        if kind == .webdav && detectedTLS && !useTLS && parsedPort == 80 { parsedPort = 443 }
+        if let colonIdx = cleanHost.lastIndex(of: ":"), cleanHost.filter({ $0 == ":" }).count == 1 {
             let suffix = String(cleanHost[cleanHost.index(after: colonIdx)...])
             if let inlineP = Int(suffix), (1...65535).contains(inlineP) {
                 cleanHost = String(cleanHost[..<colonIdx])
-                parsedPort = parsedPort ?? inlineP
-            }
+                parsedPort = inlineP
+            } else { return nil }
         }
-        guard !cleanHost.isEmpty else { return nil }
+        guard !cleanHost.isEmpty, !cleanHost.contains("/"), !cleanHost.contains("@"),
+              !cleanHost.contains(where: { $0.isWhitespace }) else { return nil }
         let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanShare = sharePath.trimmingCharacters(in: .whitespacesAndNewlines)
         return MediaSourceConfig(
@@ -431,7 +442,7 @@ private struct SourceEditorSheet: View {
             name: displayName.isEmpty ? cleanHost : displayName,
             kind: kind,
             host: cleanHost,
-            port: parsedPort ?? kind.defaultPort,
+            port: parsedPort ?? (kind == .webdav && detectedTLS ? 443 : kind.defaultPort),
             username: enableAnonymous ? "" : username.trimmingCharacters(in: .whitespacesAndNewlines),
             sharePath: cleanShare.isEmpty ? "/" : cleanShare,
             useTLS: detectedTLS,
@@ -439,13 +450,29 @@ private struct SourceEditorSheet: View {
         )
     }
 
+    private func needsNewPassword(_ target: MediaSourceConfig) -> Bool {
+        guard let previous = existing, !target.enableAnonymous, password.isEmpty, hasExistingPassword else { return false }
+        return previous.enableAnonymous || previous.kind != target.kind || previous.port != target.port ||
+            previous.host.lowercased() != target.host.lowercased() ||
+            previous.useTLS != target.useTLS || previous.username != target.username
+    }
     private func saveValidated() -> MediaSourceConfig? {
         guard let candidate = buildCandidate() else {
-            statusBanner = "请输入有效的服务器主机地址或 IP"
+            statusBanner = "请核对主机和端口，目录请填在共享路径中"
             UISoundPlayer.error()
             return nil
         }
-        env.upsert(source: candidate, password: password.isEmpty ? nil : password)
+        guard !needsNewPassword(candidate) else {
+            statusBanner = "服务器或账户已更改，请重新输入密码"
+            UISoundPlayer.error()
+            return nil
+        }
+        do { try env.upsert(source: candidate, password: password.isEmpty ? nil : password) }
+        catch {
+            statusBanner = "保存失败，请检查存储空间或钥匙串，输入内容已保留"
+            UISoundPlayer.error()
+            return nil
+        }
         statusBanner = "已保存「\(candidate.name)」"
         UISoundPlayer.select()
         return candidate
@@ -453,13 +480,18 @@ private struct SourceEditorSheet: View {
 
     private func testConnection() async {
         guard let candidate = buildCandidate() else {
-            statusBanner = "请输入有效的主机地址"
+            statusBanner = "请核对主机和端口，目录请填在共享路径中"
+            return
+        }
+        guard !needsNewPassword(candidate) else {
+            statusBanner = "服务器或账户已更改，请重新输入密码"
             return
         }
         guard !isTesting else { return }
         isTesting = true
         statusBanner = "正在握手检测 \(candidate.host):\(candidate.port)…"
-        let existingPwd = password.isEmpty ? (existing.flatMap { KeychainCredentialStore.password(accountID: $0.id.uuidString) }) : password
+        let existingPwd: String? = enableAnonymous ? nil :
+            (password.isEmpty ? existing.flatMap { KeychainCredentialStore.password(accountID: $0.id.uuidString) } : password)
         let provider: any VFSProvider = candidate.kind == .smb
             ? AMSMB2Provider(config: candidate, password: existingPwd)
             : WebDAVProvider(config: candidate, password: existingPwd)

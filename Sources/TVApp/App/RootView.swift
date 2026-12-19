@@ -16,6 +16,8 @@ struct RootView: View {
     @EnvironmentObject private var env: AppEnvironment
     @AppStorage("cinedeck.cinema.last") private var cinemaLast = false
     @State private var selectedTab: MainTab = .home
+    @State private var cinemaEntry = false
+    @State private var cinemaBack = 0
     @State private var selectedSource: MediaSourceConfig?
     @State private var browserNavPath: [String] = []
     @State private var isSourcesModalOpen = false
@@ -39,7 +41,8 @@ struct RootView: View {
         switch selectedTab {
         case .home:
             return false // 首页按返回可正常退出到 Apple TV 桌面
-        case .browser, .settings, .cinema: return false
+        case .browser, .settings: return false
+        case .cinema: return true
         case .history, .favorites, .sources:
             return true
         }
@@ -74,7 +77,7 @@ struct RootView: View {
                 CinemaView(onPlay: { source, entry in
                     playingTarget = PlaybackTarget(source: source, entry: entry,
                         resumePosition: env.resumePosition(source: source, path: entry.path) ?? 0)
-                }, onHome: { showMode(.home) })
+                }, onHome: { showMode(.home) }, requestHeaderFocus: $cinemaEntry, backEvent: cinemaBack)
                 .tabItem { Label("影院", systemImage: "film.stack") }
                 .tag(MainTab.cinema)
 
@@ -137,7 +140,10 @@ struct RootView: View {
             .tabViewStyle(.automatic)
             .foregroundStyle(TVTokens.Color.ivory)
             .onExitCommand(perform: shouldInterceptRootMenuBack ? {
-                withAnimation(TVTokens.Motion.focus) { selectedTab = landing }
+                if selectedTab == .cinema {
+                    // The tab strip has no child view to receive Menu.
+                    cinemaBack &+= 1
+                } else { withAnimation(TVTokens.Motion.focus) { selectedTab = landing } }
             } : nil)
         }
         .fullScreenCover(item: $playingTarget, onDismiss: {
@@ -151,6 +157,12 @@ struct RootView: View {
             )
             .environmentObject(env)
         }
+        .alert("保存失败", isPresented: Binding(
+            get: { env.lastError != nil && !isSourcesModalOpen && playingTarget == nil },
+            set: { if !$0 { env.lastError = nil } }
+        )) {
+            Button("知道了") { env.lastError = nil }
+        } message: { Text(env.lastError ?? "") }
         .onAppear {
             if selectedSource == nil {
                 selectedSource = env.sources.first
@@ -185,6 +197,7 @@ struct RootView: View {
 
     private func showMode(_ tab: MainTab) {
         if env.previewScenario == nil && env.smokeTestPlayback == nil { cinemaLast = tab == .cinema }
+        cinemaEntry = tab == .cinema
         selectedTab = tab
     }
     private func resumePlayback(for record: PlaybackRecord) {

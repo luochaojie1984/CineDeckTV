@@ -104,6 +104,12 @@ final class RemoteTests: XCTestCase {
         check(app, "cinema.play", focused: true)
         XCUIRemote.shared.press(.menu)
         check(app, "cinema.film", focused: true)
+        // Multi-version titles must offer a choice instead of silently playing
+        // the wrong file when the dedicated Play/Pause button is used.
+        XCUIRemote.shared.press(.playPause)
+        check(app, "cinema.play", focused: true)
+        XCUIRemote.shared.press(.menu)
+        check(app, "cinema.film", focused: true)
         XCUIRemote.shared.press(.menu)
         check(app, "home.hero")
     }
@@ -129,9 +135,20 @@ final class RemoteTests: XCTestCase {
         check(app, "cinema.pair")
         check(app, "cinema.connect")
         check(app, "cinema.pair.message")
-        let back = all.matching(identifier: "cinema.home").firstMatch
-        if back.hasFocus { remote.press(.select) }
-        else { remote.press(.menu) }
+        check(app, "cinema.home", focused: true)
+        remote.press(.menu)
+        check(app, "home.hero")
+        check(app, "home.cinema")
+        for _ in 0..<3 {
+            if hero.hasFocus || shortcut.hasFocus { break }
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        if hero.hasFocus { remote.press(.right) }
+        check(app, "home.cinema", focused: true)
+        remote.press(.select)
+        check(app, "cinema.home", focused: true)
+        remote.press(.select)
         check(app, "home.hero")
         check(app, "home.cinema")
     }
