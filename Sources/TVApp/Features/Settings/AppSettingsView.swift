@@ -205,11 +205,11 @@ public struct AppSettingsView: View {
                                 }
                             }
                             .padding(.horizontal, 18)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 20)
                             .frame(maxWidth: .infinity)
                         }
-                        .tvAdaptiveGlassButtonStyle(prominent: selected)
-                        .tint(selected ? chipColor : (nil as Color?))
+                        .buttonStyle(TVPlayerOptionButtonStyle(isSelected: selected,
+                                                              accentTint: chipColor, cornerRadius: 18))
                     }
                 }
             }
@@ -354,11 +354,11 @@ public struct AppSettingsView: View {
                                 .minimumScaleFactor(0.86)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.vertical, 20)
                         .frame(maxWidth: .infinity)
                     }
-                    .tvAdaptiveGlassButtonStyle(prominent: isSelected)
-                    .tint(isSelected ? tint : (nil as Color?))
+                    .buttonStyle(TVPlayerOptionButtonStyle(isSelected: isSelected,
+                                                          accentTint: tint, cornerRadius: 18))
                 }
             }
         }

@@ -67,7 +67,7 @@ targets:
       properties:
         CFBundleDisplayName: "CineDeck 影院"
         CFBundleShortVersionString: "0.9.5"
-        CFBundleVersion: "24"
+        CFBundleVersion: "25"
         NSLocalNetworkUsageDescription: "用于发现并访问局域网内的 SMB / WebDAV 影音服务器"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

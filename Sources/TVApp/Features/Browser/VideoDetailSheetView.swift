@@ -110,8 +110,9 @@ public struct VideoDetailSheetView: View {
                 if let posterImage {
                     Image(uiImage: posterImage)
                         .resizable()
-                        .scaledToFill()
+                        .scaledToFit()
                         .frame(width: 316, height: 446)
+                        .background(Color.black.opacity(0.24))
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 } else {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -160,12 +161,8 @@ public struct VideoDetailSheetView: View {
                             onPlay(selectedVideo)
                         } label: {
                             Label("立即播放", systemImage: "play.fill")
-                                .font(.system(size: 22, weight: .bold))
-                                .padding(.horizontal, 34)
-                                .padding(.vertical, 15)
                         }
-                        .tvAdaptiveGlassButtonStyle(prominent: true)
-                        .tint(TVTokens.Color.accent)
+                        .buttonStyle(PremiereStyle())
                         .focused($isPlayFocused)
                         .accessibilityIdentifier("detail.play")
 
@@ -173,11 +170,8 @@ public struct VideoDetailSheetView: View {
                             dismiss()
                         } label: {
                             Label("返回目录", systemImage: "chevron.left")
-                                .font(.system(size: 20, weight: .semibold))
-                                .padding(.horizontal, 24)
-                                .padding(.vertical, 15)
                         }
-                        .tvAdaptiveGlassButtonStyle()
+                        .buttonStyle(PremiereStyle())
                     }
                 }
                 .focusSection()

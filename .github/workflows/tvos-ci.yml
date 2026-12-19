@@ -83,7 +83,7 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.9.5" and str(build_ver) == "24", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.9.5" and str(build_ver) == "25", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
@@ -207,7 +207,7 @@ jobs:
           let width = 1280
           let height = 720
           let fps: Int32 = 30
-          let totalFrames = 120
+          let totalFrames = 450 // 15 seconds: capture playback, not the post-roll view
 
           let writer = try AVAssetWriter(outputURL: outURL, fileType: .mp4)
           let settings: [String: Any] = [
@@ -284,12 +284,17 @@ jobs:
           PID=$(echo "$LAUNCH_OUT" | awk -F': ' '{print $2}' | tr -d '[:space:]')
           echo "Launched PID: $PID"
 
-          sleep 6
+          # Wait for decoder output, then capture while the test clip is playing.
+          for attempt in {1..24}; do
+            if grep -q 'first-frame' "$SMOKE_STATUS" 2>/dev/null; then break; fi
+            sleep 0.5
+          done
+          sleep 0.5
+          xcrun simctl io "$UDID" screenshot "screenshots/smoke-playback.png"
           for attempt in {1..12}; do
             if grep -q 'preview-original-ok' "$SMOKE_STATUS" 2>/dev/null; then break; fi
             sleep 1
           done
-          xcrun simctl io "$UDID" screenshot "screenshots/smoke-playback.png"
           ls -lh "screenshots/smoke-playback.png"
           test -s "screenshots/smoke-playback.png"
 
@@ -325,7 +330,8 @@ jobs:
             echo "::error::Smoke test recorded playback error!"
             exit 1
           fi
-          grep -q "first-frame" "$SMOKE_STATUS" || echo "::warning::first-frame marker not logged within 6s (check screenshot)"
+          cp "$SMOKE_STATUS" screenshots/fs-status.txt
+          grep -q 'first-frame' "$SMOKE_STATUS" || { echo "::error::FSPlayer missing first frame"; exit 1; }
           xcrun simctl terminate "$UDID" local.personal.cinedecktv.scraper || true
           MPV_STATUS="$DATA_DIR/tmp/mpv-status.txt"
           SIMCTL_CHILD_CINEDECK_MPV_TEST=1 SIMCTL_CHILD_CINEDECK_SMOKE_TEST_VIDEO="$SMOKE_MP4" SIMCTL_CHILD_CINEDECK_SMOKE_TEST_STATUS="$MPV_STATUS" xcrun simctl launch "$UDID" local.personal.cinedecktv.scraper
