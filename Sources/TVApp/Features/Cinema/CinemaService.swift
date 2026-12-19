@@ -48,7 +48,7 @@ struct CinemaJob: Decodable, Sendable {
     let state: String
     let checked, changed, matched, pending: Int
     // All optional to keep the previous LAN server readable during upgrade.
-    let total, completed, enriched, review, failed, queued: Int?
+    let total, completed, enriched, review, failed, queued, excluded: Int?
     let enabled, paused: Bool?
     let issue: String?
 
@@ -75,7 +75,8 @@ struct CinemaJob: Decodable, Sendable {
         case "worker": phase = "任务中断 · 自动重试"
         default: phase = canPause ? "后台补齐" : (state == "running" ? "检查新增" : "自动增量")
         }
-        return "\(paused == true ? "已暂停" : phase)  \(completed ?? 0)/\(total)  ·  匹配 \(enriched ?? 0)  ·  待核对 \(review ?? 0)  ·  失败 \(failed ?? 0)"
+        let hidden = (excluded ?? 0) > 0 ? "  ·  已过滤 \(excluded ?? 0)" : ""
+        return "\(paused == true ? "已暂停" : phase)  \(completed ?? 0)/\(total)  ·  匹配 \(enriched ?? 0)  ·  待核对 \(review ?? 0)  ·  失败 \(failed ?? 0)" + hidden
     }
 }
 

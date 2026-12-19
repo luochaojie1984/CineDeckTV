@@ -104,8 +104,37 @@ final class RemoteTests: XCTestCase {
         check(app, "cinema.play", focused: true)
         XCUIRemote.shared.press(.menu)
         check(app, "cinema.film", focused: true)
+        XCUIRemote.shared.press(.menu)
+        check(app, "home.hero")
     }
 
+    @MainActor
+    func testSwitchModes() {
+        let app = open("home")
+        let remote = XCUIRemote.shared
+        check(app, "home.hero")
+        check(app, "home.cinema")
+        let all = app.descendants(matching: .any)
+        let hero = all.matching(identifier: "home.hero").firstMatch
+        let shortcut = all.matching(identifier: "home.cinema").firstMatch
+        for _ in 0..<3 {
+            if hero.hasFocus || shortcut.hasFocus { break }
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        if hero.hasFocus { remote.press(.right) }
+        check(app, "home.cinema", focused: true)
+        remote.press(.select)
+        check(app, "cinema.home")
+        check(app, "cinema.pair")
+        check(app, "cinema.connect")
+        check(app, "cinema.pair.message")
+        let back = all.matching(identifier: "cinema.home").firstMatch
+        if back.hasFocus { remote.press(.select) }
+        else { remote.press(.menu) }
+        check(app, "home.hero")
+        check(app, "home.cinema")
+    }
     @MainActor
     func testNestedViews() {
         let folder = open("browser-long")

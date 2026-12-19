@@ -83,7 +83,7 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.9.4" and str(build_ver) == "22", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.9.5" and str(build_ver) == "23", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
@@ -111,20 +111,20 @@ jobs:
           PY
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.9.4-IPA
+          name: CineDeckTV-Scraper-Dual-v0.9.5-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.9.4-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa.sha256
             engines.json
           retention-days: 30
 
@@ -356,6 +356,7 @@ jobs:
           grep -q 'testPages.*passed' screenshots/remote.txt
           grep -q 'testLibraryFocus.*passed' screenshots/remote.txt
           grep -q 'testCinema.*passed' screenshots/remote.txt
+          grep -q 'testSwitchModes.*passed' screenshots/remote.txt
           cat screenshots/remote.txt
       - name: Upload tvOS 27 Simulator screenshots
         if: always()

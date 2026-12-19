@@ -441,9 +441,16 @@ private struct DriveDirectoryPage: View {
                 .layoutPriority(1)
             }
 
-            Text("\(directoryCount) 个文件夹   ·   \(videoCount) 部影片")
-                .font(.system(size: 19, weight: .medium)).lineLimit(1)
-                .foregroundStyle(TVTokens.Color.secondaryText)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(directoryCount) 个文件夹   ·   \(videoCount) 部影片")
+                    .font(.system(size: 19, weight: .medium)).lineLimit(1)
+                if effectiveMetadataEnabled && videoCount > 0 {
+                    Text(metadataLoader.isLoading ? "正在读取目录详情…" :
+                        (metadataLoader.metadataByPath.isEmpty && metadataLoader.postersByPath.isEmpty && metadataLoader.fanartsByPath.isEmpty
+                         ? "未读取到 NFO 或封面" : "已显示目录详情"))
+                        .font(.system(size: 17)).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }.foregroundStyle(TVTokens.Color.secondaryText)
 
             Spacer()
 
@@ -474,7 +481,7 @@ private struct DriveDirectoryPage: View {
                     env.update(settings: copy)
                 } label: {
                     Label(
-                        effectiveMetadataEnabled ? "详情：开" : "详情：关",
+                        effectiveMetadataEnabled ? "目录详情：开" : "目录详情：关",
                         systemImage: effectiveMetadataEnabled ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack"
                     )
                     .font(TVTokens.Typography.button)
@@ -487,7 +494,7 @@ private struct DriveDirectoryPage: View {
                     accentTint: effectiveMetadataEnabled ? TVTokens.Color.amber : TVTokens.Color.accent,
                     cornerRadius: 16
                 ))
-
+                .accessibilityIdentifier("browser.folderDetails")
                 Button {
                     withAnimation(TVTokens.Motion.panel) {
                         storedIsGrid.toggle()
@@ -503,6 +510,7 @@ private struct DriveDirectoryPage: View {
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.accent, cornerRadius: 16))
 
                 Button {
+                    metadataLoader.clearAndCancel()
                     Task { await loadDirectory() }
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")

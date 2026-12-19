@@ -62,7 +62,7 @@ public struct AppSettingsView: View {
                 Text("设置").font(TVTokens.Typography.pageTitle)
                 Spacer()
                 Image(systemName: "moon.stars").foregroundStyle(TVTokens.Color.accent)
-                Text("CINEDECK    /    0.9.4")
+                Text("CINEDECK    /    0.9.5")
                     .font(.system(size: 18, weight: .semibold)).tracking(3)
                     .foregroundStyle(TVTokens.Color.tertiaryText)
             }

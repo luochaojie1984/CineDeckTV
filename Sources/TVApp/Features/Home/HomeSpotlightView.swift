@@ -7,17 +7,20 @@ public struct HomeSpotlightView: View {
     @EnvironmentObject private var env: AppEnvironment
     @StateObject private var bonjour = BonjourDiscoveryService()
 
+    public var onCinema: () -> Void
     public var onOpenSource: (MediaSourceConfig) -> Void
     public var onOpenSourcesManager: () -> Void
     public var onResumeRecord: (PlaybackRecord) -> Void
     public var onSelectBonjour: (_ host: String, _ kind: MediaSourceKind) -> Void
 
     public init(
+        onCinema: @escaping () -> Void,
         onOpenSource: @escaping (MediaSourceConfig) -> Void,
         onOpenSourcesManager: @escaping () -> Void = {},
         onResumeRecord: @escaping (PlaybackRecord) -> Void = { _ in },
         onSelectBonjour: @escaping (String, MediaSourceKind) -> Void = { _, _ in }
     ) {
+        self.onCinema = onCinema
         self.onOpenSource = onOpenSource
         self.onOpenSourcesManager = onOpenSourcesManager
         self.onResumeRecord = onResumeRecord
@@ -106,7 +109,7 @@ public struct HomeSpotlightView: View {
     private var spotlight: some View {
         let record = featured
         let source = record.flatMap { current in env.sources.first { $0.id == current.sourceID } } ?? env.sources.first
-        let title = record.map { TVTitleFormatter.cleanDisplayTitle($0.title) } ?? source?.name ?? "CineDeck 影院"
+        let title = record.map { TVTitleFormatter.cleanDisplayTitle($0.title) } ?? source?.name ?? "欢迎使用 CineDeck"
         let resume = env.settings.enableResumePlayback && (record?.position ?? 0) > 0
         let action = record != nil ? (resume ? "继续播放" : "播放") : (source == nil ? "连接服务器" : "浏览片库")
         return VStack(alignment: .leading, spacing: 17) {
@@ -114,6 +117,7 @@ public struct HomeSpotlightView: View {
                 Text("CINEDECK").tracking(5).font(.system(size: 21, weight: .medium, design: .serif))
                 Rectangle().frame(width: 41, height: 1)
                 Text("极简模式").font(.system(size: 18, weight: .medium)).tracking(2)
+                    .accessibilityIdentifier("mode.simple")
             }
             .foregroundStyle(TVTokens.Color.accent)
             Text(title)
@@ -146,7 +150,16 @@ public struct HomeSpotlightView: View {
                 .accessibilityLabel("\(action)，\(title)")
                 .focused($heroFocus)
                 .accessibilityIdentifier("home.hero")
-                .onPlayPauseCommand { if let record { onResumeRecord(record) } }
+                .onPlayPauseCommand {
+                    if let record { onResumeRecord(record) }
+                    else if let source { onOpenSource(source) }
+                    else { onOpenSourcesManager() }
+                }
+                Button(action: onCinema) {
+                    Label("进入影院模式", systemImage: "film.stack").lineLimit(1)
+                }
+                .buttonStyle(PremiereStyle())
+                .accessibilityIdentifier("home.cinema")
                 if let record {
                     Button { showingDetails = true } label: {
                         Label("影片信息", systemImage: "info.circle")
@@ -173,6 +186,10 @@ public struct HomeSpotlightView: View {
             HStack {
                 Text("我的存储").font(TVTokens.Typography.sectionTitle)
                 Spacer()
+                if env.settings.enableMetadataDisplay {
+                    Text("读取共享目录里的 NFO 与封面，不影响影院模式")
+                        .font(.system(size: 19)).foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
+                }
                 metadataToggleButton
             }
             .padding(.horizontal, 14)
@@ -215,7 +232,7 @@ public struct HomeSpotlightView: View {
             env.update(settings: copy)
         } label: {
             Label(
-                enabled ? "影片详情：开" : "影片详情：关",
+                enabled ? "目录详情：开" : "目录详情：关",
                 systemImage: enabled ? "sparkles.rectangle.stack.fill" : "sparkles.rectangle.stack"
             )
             .font(.system(size: 18, weight: .bold))
@@ -228,6 +245,7 @@ public struct HomeSpotlightView: View {
             accentTint: enabled ? TVTokens.Color.amber : TVTokens.Color.accent,
             cornerRadius: 999
         ))
+        .accessibilityIdentifier("home.folderDetails")
     }
 
     private var bonjourSection: some View {

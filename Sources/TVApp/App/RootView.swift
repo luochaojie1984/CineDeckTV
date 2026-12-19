@@ -51,6 +51,7 @@ struct RootView: View {
 
             TabView(selection: $selectedTab) {
                 HomeSpotlightView(
+                    onCinema: { showMode(.cinema) },
                     onOpenSource: { source in
                         selectedSource = source
                         selectedTab = .browser
@@ -73,7 +74,7 @@ struct RootView: View {
                 CinemaView(onPlay: { source, entry in
                     playingTarget = PlaybackTarget(source: source, entry: entry,
                         resumePosition: env.resumePosition(source: source, path: entry.path) ?? 0)
-                }, onHome: { selectedTab = .home })
+                }, onHome: { showMode(.home) })
                 .tabItem { Label("影院", systemImage: "film.stack") }
                 .tag(MainTab.cinema)
 
@@ -91,7 +92,7 @@ struct RootView: View {
                         selectedTab = .sources
                     },
                     onBackToHome: {
-                        selectedTab = .home
+                        selectedTab = landing
                     }
                 )
                 .tabItem { Label("片库", systemImage: "externaldrive.connected.to.line.below") }
@@ -129,14 +130,14 @@ struct RootView: View {
                 .tabItem { Label("文件源", systemImage: "server.rack") }
                 .tag(MainTab.sources)
 
-                AppSettingsView(onBack: { selectedTab = .home })
+                AppSettingsView(onBack: { selectedTab = landing })
                     .tabItem { Label("设置", systemImage: "slider.horizontal.3") }
                     .tag(MainTab.settings)
             }
             .tabViewStyle(.automatic)
             .foregroundStyle(TVTokens.Color.ivory)
             .onExitCommand(perform: shouldInterceptRootMenuBack ? {
-                withAnimation(TVTokens.Motion.focus) { selectedTab = .home }
+                withAnimation(TVTokens.Motion.focus) { selectedTab = landing }
             } : nil)
         }
         .fullScreenCover(item: $playingTarget, onDismiss: {
@@ -160,10 +161,14 @@ struct RootView: View {
             }
             applyPreviewScenarioIfNeeded()
         }
-        .onChange(of: selectedTab) { _, tab in
-            if env.previewScenario == nil && (tab == .home || tab == .cinema) {
-                cinemaLast = tab == .cinema
-            }
+        // tvOS can select a tab just by moving focus across the bar.
+        // Don't store a transient landing page while travelling to another tab.
+        .task(id: selectedTab) {
+            guard env.previewScenario == nil, env.smokeTestPlayback == nil,
+                  selectedTab == .home || selectedTab == .cinema else { return }
+            let target = selectedTab
+            do { try await Task.sleep(for: .milliseconds(850)) } catch { return }
+            if !Task.isCancelled && selectedTab == target { cinemaLast = target == .cinema }
         }
         .onChange(of: env.sources) { _, updated in
             if let current = selectedSource {
@@ -174,6 +179,14 @@ struct RootView: View {
         }
     }
 
+    private var landing: MainTab {
+        env.previewScenario == nil && cinemaLast ? .cinema : .home
+    }
+
+    private func showMode(_ tab: MainTab) {
+        if env.previewScenario == nil && env.smokeTestPlayback == nil { cinemaLast = tab == .cinema }
+        selectedTab = tab
+    }
     private func resumePlayback(for record: PlaybackRecord) {
         guard let source = env.sources.first(where: { $0.id == record.sourceID }) else {
             selectedTab = .sources

@@ -81,6 +81,7 @@ public final class DirectoryMetadataLoader: ObservableObject {
     }
 
     public func cancelInFlight() {
+        if isLoading { activeKey = nil }
         loadTask?.cancel()
         loadTask = nil
         isLoading = false
@@ -119,9 +120,12 @@ public final class DirectoryMetadataLoader: ObservableObject {
         isLoading = true
         loadTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.isLoading = false }
+            defer { if !Task.isCancelled { self.isLoading = false } }
 
-            guard let provider = try? await env.provider(for: source) else { return }
+            guard let provider = try? await env.provider(for: source) else {
+                if !Task.isCancelled { self.activeKey = nil }
+                return
+            }
             if Task.isCancelled { return }
 
             // 1. 并发拉取并解析 .nfo（有界并发 <= 3）

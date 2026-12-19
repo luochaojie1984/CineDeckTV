@@ -15,6 +15,8 @@ private final class TheaterModel: ObservableObject {
     @Published var paired = false
     @Published var filters: [String:String] = [:]
     @Published var offset = 0
+    private var displayedFilters: [String:String] = [:]
+    private var pageFailed = false
     private var client: CinemaService?
     private var task: Task<Void, Never>?
     private var generation = UUID()
@@ -31,8 +33,11 @@ private final class TheaterModel: ObservableObject {
                 CinemaVersion(path: "test.mkv", size: 1024, restored: false),
                 CinemaVersion(path: "test-R.mkv", size: 1024, restored: true)])
             page = CinemaPage(host: "nas.local", share: "Movies", total: 1, items: [film], facets: ["genre":["剧情"]])
-        } else if let saved = KeychainCredentialStore.password(accountID: Self.account),
-                  let connected = try? CinemaService(code: saved) {
+        } else if let saved = KeychainCredentialStore.password(accountID: Self.account) {
+            guard let connected = try? CinemaService(code: saved) else {
+                message = "原配对码无效，请重新配对"
+                return
+            }
             paired = true
             client = connected
             if let data = try? Data(contentsOf: cache) { page = try? JSONDecoder().decode(CinemaPage.self, from: data) }
@@ -41,6 +46,11 @@ private final class TheaterModel: ObservableObject {
     }
     func pair(_ raw: String) async {
         guard !connecting else { return }
+        guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            message = "请先粘贴服务器配对码"
+            return
+        }
+        message = "正在验证影院服务…"
         connecting = true
         loading = true
         defer { connecting = false; loading = false }
@@ -52,7 +62,7 @@ private final class TheaterModel: ObservableObject {
             client = service
             paired = true
             page = first
-            message = ""
+            message = ""; pageFailed = false; displayedFilters = [:]
             save(first)
         } catch { message = (error as? CinemaFailure)?.localizedDescription ?? "配对失败，请核对服务地址和配对码" }
     }
@@ -68,14 +78,16 @@ private final class TheaterModel: ObservableObject {
         client = nil
         KeychainCredentialStore.delete(accountID: Self.account)
         try? FileManager.default.removeItem(at: cache)
-        page = nil; paired = false; filters = [:]; offset = 0; message = ""; loading = false
+        page = nil; paired = false; filters = [:]; displayedFilters = [:]
+        offset = 0; message = ""; loading = false; pageFailed = false
     }
     func requestPage(_ start: Int = 0, notice: String = "") {
         guard let client else { return }
         task?.cancel()
         let ticket = UUID()
         generation = ticket
-        var query = filters
+        let requestedFilters = filters
+        var query = requestedFilters
         query["offset"] = String(start)
         loading = true
         message = ""
@@ -83,12 +95,21 @@ private final class TheaterModel: ObservableObject {
             do {
                 let result: CinemaPage = try await client.request("library", query)
                 guard let self, self.generation == ticket, !Task.isCancelled else { return }
+                if start > 0 && result.items.isEmpty {
+                    self.requestPage(0, notice: "片库已更新，已返回第一页")
+                    return
+                }
+                self.displayedFilters = requestedFilters
+                self.pageFailed = false
                 self.page = result; self.offset = start; self.loading = false; self.message = notice
                 if start == 0 && self.filters.isEmpty { self.save(result) }
             } catch {
                 guard let self, self.generation == ticket else { return }
                 self.loading = false
-                self.message = (error as? CinemaFailure)?.localizedDescription ?? "连接中断 · 保留上次列表"
+                self.filters = self.displayedFilters
+                self.pageFailed = true
+                let reason = (error as? CinemaFailure)?.localizedDescription ?? "连接中断"
+                self.message = reason + (self.page == nil ? " · 请重试" : " · 仍显示上次列表")
             }
         }
     }
@@ -121,8 +142,10 @@ private final class TheaterModel: ObservableObject {
                     if ticket == commandID {
                         let finished = (job?.queued ?? 0) > 0 && next.queued == 0
                         let updated = job?.state == "running" && next.state == "done"
+                        let reconnect = statusUnavailable && pageFailed
                         job = next; statusUnavailable = false
-                        if (finished || updated) && !loading && message.isEmpty { requestPage(offset) }
+                        if reconnect && !loading { requestPage(offset) }
+                        else if (finished || updated) && !loading && message.isEmpty { requestPage(offset) }
                     }
                 } catch {
                     if !Task.isCancelled && ticket == commandID { statusUnavailable = true }
@@ -145,20 +168,27 @@ struct CinemaView: View {
     @State private var queued: CinemaVersion?
     @State private var lastFilm: String?
     @FocusState private var focused: String?
-    @FocusState private var syncFocus: Bool
+    @FocusState private var homeFocus: Bool
     @State private var confirmForget = false
     private var preview: Bool { env.previewScenario == .cinema }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 22) {
-                Text("影院").font(TVTokens.Typography.pageTitle)
-                Text("C I N E D E C K").font(.system(size: 18, weight: .medium, design: .serif))
-                    .foregroundStyle(TVTokens.Color.accent)
+                Text("影院模式").font(TVTokens.Typography.pageTitle).lineLimit(1)
+                    .accessibilityIdentifier("mode.cinema")
+                Text(!model.paired ? "待配对" : model.statusUnavailable ? "连接中断" : model.loading ? "读取中" : "C I N E D E C K")
+                    .font(.system(size: 20, weight: .medium, design: .serif))
+                    .foregroundStyle(TVTokens.Color.accent).lineLimit(1)
                 Spacer()
                 if model.loading { ProgressView() }
+                Button(action: onHome) { Label("极简模式", systemImage: "house") }
+                    .buttonStyle(PremiereStyle())
+                    .accessibilityIdentifier("cinema.home")
+                    .focused($homeFocus)
                 if model.paired {
                     Button { model.requestPage(model.offset) } label: { Label("刷新", systemImage: "arrow.clockwise") }
+                        .accessibilityIdentifier("cinema.refresh")
                         .buttonStyle(PremiereStyle())
                     Button {
                         let action = model.job?.action ?? "sync"
@@ -167,19 +197,22 @@ struct CinemaView: View {
                         Label(model.syncing ? "提交中" : model.job?.label ?? "一键刮削", systemImage: model.job?.icon ?? "sparkles")
                     }
                     .buttonStyle(PremiereStyle())
-                    .focused($syncFocus)
                     .accessibilityIdentifier("cinema.sync")
-                    .allowsHitTesting(!model.syncing)
+                        .disabled(model.syncing)
                 }
             }.focusSection()
             if model.paired { library } else { pairing }
         }
         .padding(.horizontal, 100).padding(.vertical, 34)
-        .onAppear { model.start(preview: preview) }
+        .onAppear {
+            if env.previewScenario != .home { model.start(preview: preview) }
+        }
+        .defaultFocus($homeFocus, !model.paired)
+        .onChange(of: model.filters) { _, filters in search = filters["q"] ?? "" }
         .task(id: model.paired) { if !preview { await model.monitor() } }
         .onExitCommand {
             if selected != nil { selected = nil }
-            else if !model.filters.isEmpty || model.offset > 0 {
+            else if !model.filters.isEmpty || model.offset > 0 || !search.isEmpty {
                 search = ""; model.filters = [:]; model.requestPage()
             } else { onHome() }
         }
@@ -199,23 +232,28 @@ struct CinemaView: View {
     private var pairing: some View {
         VStack(alignment: .leading, spacing: 28) {
             Label("连接私人影院", systemImage: "lock.shield").font(.system(size: 34, weight: .medium))
+                .accessibilityIdentifier("cinema.pair")
             Text("在同一局域网内，粘贴服务器配对码。原片仍从你已添加的 SMB 文件源直接播放。")
                 .font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.secondaryText)
             SecureField("服务器配对码", text: $code)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             HStack(spacing: 22) {
-                Button("连接影院") { Task { await model.pair(code); code = "" } }
-                    .buttonStyle(PremiereStyle()).disabled(model.loading || code.isEmpty)
-                Button("返回极简模式", action: onHome).buttonStyle(PremiereStyle())
+                Button(model.loading ? "连接中" : "连接影院") {
+                    Task { await model.pair(code); if model.paired { code = "" } }
+                }
+                .buttonStyle(PremiereStyle()).disabled(model.loading)
+                .accessibilityIdentifier("cinema.connect")
             }
-            Text(model.message).font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.accent)
+            Text(model.message.isEmpty ? "还没有配对码？按返回即可回到极简模式。" : model.message)
+                .font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.accent)
+                .lineLimit(2).accessibilityIdentifier("cinema.pair.message")
         }.padding(52).tvGlassSurface(cornerRadius: 30)
             .frame(maxWidth: 1150, maxHeight: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var library: some View {
         HStack(spacing: 18) {
-            TextField("片名、番号、演员", text: $search).frame(maxWidth: 390)
+            TextField("片名、番号、演员", text: $search).frame(minWidth: 220, maxWidth: 360)
                 .onSubmit { apply("q", search) }
             Button("搜索") { apply("q", search) }.buttonStyle(PremiereStyle())
             facet("genre","类型")
@@ -225,22 +263,31 @@ struct CinemaView: View {
             Button("重置") { search = ""; model.filters = [:]; model.requestPage() }.buttonStyle(PremiereStyle())
         }.focusSection()
         HStack {
-            Text("\(model.page?.total ?? 0) 部").monospacedDigit()
+            Text("\(model.page?.total ?? 0) 部").monospacedDigit().fixedSize()
+            if let group = model.filters["queue"] {
+                Text(group == "review" ? "待核对" : group == "pending" ? "待处理" : "失败")
+                    .lineLimit(1).foregroundStyle(TVTokens.Color.accent)
+            }
             Text(model.message.isEmpty ? (model.statusUnavailable ? "进度暂不可用 · 正在重连" : model.job?.progress ?? "") : model.message)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78).foregroundStyle(TVTokens.Color.accent)
             Spacer()
             Menu {
                 if model.job?.enabled == true {
-                    Button("查看待核对") { apply("queue", "review") }
-                    Button("查看失败") { apply("queue", "failed") }
-                    Button("查看待处理") { apply("queue", "pending") }
+                    Button("查看待核对") { applyQueue("review") }
+                    Button("查看失败") { applyQueue("failed") }
+                    Button("查看待处理") { applyQueue("pending") }
+                    if (model.job?.excluded ?? 0) > 0 {
+                        Button("查看已过滤短片") {
+                            search = ""; model.filters = ["edition":"已过滤短片"]; model.requestPage()
+                        }
+                    }
                     if (model.job?.failed ?? 0) > 0 {
                         Button("仅重试失败项") { Task { await model.sync("retry") } }
                     }
                 }
-                Button("回到极简模式", action: onHome)
                 if !preview { Button("解除配对", role: .destructive) { confirmForget = true } }
             } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("影院选项") }
+                .accessibilityIdentifier("cinema.options")
             .confirmationDialog("解除配对并清除电视缓存？", isPresented: $confirmForget) {
                 Button("解除配对", role: .destructive) { model.forget() }
             }
@@ -248,6 +295,7 @@ struct CinemaView: View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 5), spacing: 24) {
+                    // Equal height within a row, without adding placeholder artwork.
                     ForEach(model.page?.items ?? []) { film in
                         Button {
                             lastFilm = film.id
@@ -282,8 +330,15 @@ struct CinemaView: View {
             }
         }
     }
+    private func applyQueue(_ name: String) {
+        search = ""
+        model.filters = ["queue":name]
+        model.requestPage()
+    }
     private func apply(_ key: String, _ value: String) {
-        model.filters[key] = value.isEmpty ? nil : value
+        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key == "edition" && clean == "已过滤短片" { model.filters = [:]; search = "" }
+        model.filters[key] = clean.isEmpty ? nil : clean
         model.requestPage()
     }
     private func facet(_ key: String, _ title: String) -> some View {
@@ -293,7 +348,7 @@ struct CinemaView: View {
                 Button(option) { apply(key, option) }
             }
         } label: {
-            Text(model.filters[key] ?? title).lineLimit(1).frame(maxWidth: 162)
+            Text(model.filters[key] ?? title).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 146)
                 .font(.system(size: 22, weight: .medium))
         }
     }
@@ -349,7 +404,7 @@ private struct CinemaDetails: View {
                             HStack {
                                 Image(systemName: "play.fill")
                                 Text(v.restored ? "去码版 R" : "播放").font(TVTokens.Typography.button)
-                                Text(v.path).lineLimit(1).truncationMode(.middle).font(.system(size: 19))
+                            Text(v.path).lineLimit(1).truncationMode(.middle).font(.system(size: 19)).layoutPriority(-1)
                                 Spacer()
                                 if v.size > 0 { Text(ByteCountFormatter.string(fromByteCount: v.size, countStyle: .file)) }
                             }.padding(26)
