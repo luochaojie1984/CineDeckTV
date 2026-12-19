@@ -153,6 +153,18 @@ public struct PlayerScreenView: View {
                     .ignoresSafeArea()
             }
 
+            // Dim the video behind the tools, never the subtitle glyphs or their background.
+            if showHUD && (!hasBlockingOverlay || showFilm) {
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.72), location: 0),
+                    .init(color: .clear, location: 0.25),
+                    .init(color: .clear, location: 0.52),
+                    .init(color: .black.opacity(0.70), location: 0.82),
+                    .init(color: .black.opacity(0.94), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea().allowsHitTesting(false)
+                .transition(.opacity)
+            }
             if previewOpenHUD && showHUD {
                 SubtitleOverlayView(
                     timeline: SubtitleTimeline([SubtitleCue(start: 0, end: 99999, text: "不要温顺地走进那个良夜 · 橋本環奈 桜沢優 満島黒木")]),
@@ -296,15 +308,6 @@ public struct PlayerScreenView: View {
 
             // 播放控制栏 + 贴底设置面板：贴紧 1080p 真实底边且实时测量占用高度作为字幕虚拟底边
             if showHUD && (!hasBlockingOverlay || showFilm) {
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.72), location: 0),
-                    .init(color: .clear, location: 0.25),
-                    .init(color: .clear, location: 0.52),
-                    .init(color: .black.opacity(0.70), location: 0.82),
-                    .init(color: .black.opacity(0.94), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea().allowsHitTesting(false)
-                .transition(.opacity)
                 VStack(spacing: 0) {
                     topTransportTools
                         .disabled(activeDrawer != nil || showFilm)
