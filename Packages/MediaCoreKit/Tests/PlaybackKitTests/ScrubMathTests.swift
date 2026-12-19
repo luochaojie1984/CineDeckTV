@@ -127,3 +127,44 @@ func mpvBudget() {
     #expect(MPVBufferBudget(cacheBytes: Int.max).forwardBytes == 48 * mib)
     #expect(MPVBufferBudget(cacheBytes: Int.max).reverseBytes == 12 * mib)
 }
+
+@Suite("Seek arbitration")
+struct PreviewTimingTests {
+    @Test func supersededRequests() {
+        #expect(!PreviewTiming.accepts(request: 10, latest: 15, discrete: true, dragging: false))
+        #expect(!PreviewTiming.accepts(request: 10, latest: 15, discrete: false, dragging: true))
+        #expect(PreviewTiming.accepts(request: 10, latest: 16, discrete: false, dragging: false))
+        #expect(!PreviewTiming.accepts(request: .nan, latest: 1, discrete: false, dragging: false))
+        #expect(PreviewTiming.interval(maxFPS: 120) == 8_333_333)
+        #expect(PreviewTiming.interval(maxFPS: 60) == 16_666_666)
+        #expect(PreviewTiming.reverseStride(width: 3840, height: 2160, rate: 6) >= 0.15)
+    }
+}
+
+@Suite("Safe episode continuation")
+struct EpisodeTests {
+    @Test func seasonsAndVariants() {
+        let movies = ["春日 S01E11.mp4","春日 S01E10 预告.mp4","春日 S02E10.mp4","春日.S01E10.4K.mkv"]
+        #expect(EpisodeKey.next(after: "春日 S01E09.mp4", in: movies) == 3)
+        #expect(EpisodeKey.next(after: "春日 S01E09.mp4", in: movies + ["春日 S01E10 R.mp4"]) == nil)
+        #expect(EpisodeKey.next(after: "故事 第09集.mkv", in: ["故事 第10集.mkv"]) == 0)
+        #expect(EpisodeKey.next(after: "Show EP01.mp4", in: ["Show EP03.mp4"]) == nil)
+        #expect(EpisodeKey.next(after: "ABC-009.mov", in: ["ABC-010.mov"]) == nil)
+        #expect(EpisodeKey.next(after: "A E1.mkv", in: ["B E2.mkv"]) == nil)
+        #expect(EpisodeKey.next(after: "S01E01.mp4", in: ["S01E02.mp4"]) == 0)
+    }
+    @Test func markGuards() throws {
+        var marks = EpisodeMarks()
+        #expect(marks.introTarget(position: 0, duration: 1500) == nil)
+        marks.introEnd = 85
+        marks.creditsLength = 100
+        marks.referenceDuration = 1500
+        #expect(marks.introTarget(position: 0, duration: 1500) == 85)
+        #expect(marks.introTarget(position: 55, duration: 1500) == nil)
+        #expect(marks.introTarget(position: 0, duration: 160) == nil)
+        #expect(marks.creditsStart(duration: 1515) == 1415)
+        #expect(marks.creditsStart(duration: 1350) == nil)
+        let data = try JSONEncoder().encode(marks)
+        #expect(try JSONDecoder().decode(EpisodeMarks.self, from: data) == marks)
+    }
+}

@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 import NetworkVFS
 import AppPreferences
 
@@ -21,8 +22,29 @@ private final class TheaterModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private var connecting = false
-    private let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("CinemaLastPage.json")
+    private static let writes = DispatchQueue(label: "cinedeck.library.cache", qos: .utility)
+    private var pageMemory: [String: (date: Date, page: CinemaPage)] = [:]
+    private var pageOrder: [String] = []
+    private func resetPages() {
+        pageMemory.removeAll()
+        pageOrder.removeAll()
+    }
+    private func remember(_ page: CinemaPage, for key: String) {
+        pageOrder.removeAll { $0 == key }
+        pageOrder.append(key)
+        pageMemory[key] = (Date(), page)
+        while pageOrder.count > 4 { pageMemory[pageOrder.removeFirst()] = nil }
+    }
+    private var cachedList = false
+    private var cache: URL? {
+        guard let client, let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        else { return nil }
+        return folder.appendingPathComponent("Cinema-" + client.cacheKey + ".json")
+    }
+    private struct Snapshot: Codable {
+        let date: Date
+        let page: CinemaPage
+    }
 
     func start(preview: Bool) {
         guard !paired else { return }
@@ -40,7 +62,12 @@ private final class TheaterModel: ObservableObject {
             }
             paired = true
             client = connected
-            if let data = try? Data(contentsOf: cache) { page = try? JSONDecoder().decode(CinemaPage.self, from: data) }
+            if let cache, let data = try? Data(contentsOf: cache), data.count < 4_000_000,
+               let saved = try? JSONDecoder().decode(Snapshot.self, from: data),
+               (0...86_400).contains(Date().timeIntervalSince(saved.date)) {
+                page = saved.page
+                cachedList = true
+            }
             requestPage()
         }
     }
@@ -50,6 +77,8 @@ private final class TheaterModel: ObservableObject {
             message = "请先粘贴服务器配对码"
             return
         }
+        let ticket = UUID()
+        generation = ticket
         message = "正在验证影院服务…"
         connecting = true
         loading = true
@@ -57,17 +86,34 @@ private final class TheaterModel: ObservableObject {
         do {
             let code = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             let service = try CinemaService(code: code)
-            let first: CinemaPage = try await service.request("library")
-            try KeychainCredentialStore.save(password: code, accountID: Self.account)
+            let first: CinemaPage
+            do { first = try await service.request("library") }
+            catch { service.session.invalidateAndCancel(); throw error }
+            guard !Task.isCancelled, generation == ticket else {
+                service.session.invalidateAndCancel()
+                return
+            }
+            do { try KeychainCredentialStore.save(password: code, accountID: Self.account) }
+            catch {
+                service.session.invalidateAndCancel()
+                message = "连接成功，配对码未能保存，请检查钥匙串"
+                return
+            }
             client = service
             paired = true
             page = first
             message = ""; pageFailed = false; displayedFilters = [:]
             save(first)
-        } catch { message = (error as? CinemaFailure)?.localizedDescription ?? "配对失败，请核对服务地址和配对码" }
+        } catch {
+            if generation == ticket {
+                message = (error as? CinemaFailure)?.localizedDescription ?? "配对失败，请核对服务地址和配对码"
+            }
+        }
     }
     private func save(_ result: CinemaPage) {
-        if let data = try? JSONEncoder().encode(result) { try? data.write(to: cache, options: .atomic) }
+        guard let cache, let data = try? JSONEncoder().encode(Snapshot(date: Date(), page: result)),
+              data.count < 4_000_000 else { return }
+        Self.writes.async { try? data.write(to: cache, options: .atomic) }
     }
     func forget() {
         task?.cancel()
@@ -75,13 +121,15 @@ private final class TheaterModel: ObservableObject {
         syncing = false; job = nil; statusUnavailable = false
         generation = UUID()
         client?.session.invalidateAndCancel()
+        resetPages()
+        if let cache { Self.writes.async { try? FileManager.default.removeItem(at: cache) } }
         client = nil
+        cachedList = false
         KeychainCredentialStore.delete(accountID: Self.account)
-        try? FileManager.default.removeItem(at: cache)
         page = nil; paired = false; filters = [:]; displayedFilters = [:]
         offset = 0; message = ""; loading = false; pageFailed = false
     }
-    func requestPage(_ start: Int = 0, notice: String = "") {
+    func requestPage(_ start: Int = 0, notice: String = "", allowCached: Bool = false) {
         guard let client else { return }
         task?.cancel()
         let ticket = UUID()
@@ -89,6 +137,17 @@ private final class TheaterModel: ObservableObject {
         let requestedFilters = filters
         var query = requestedFilters
         query["offset"] = String(start)
+        let key = query.keys.sorted().map { name -> String in
+            let value = query[name] ?? ""
+            return "\(name):\(value.utf8.count):\(value)"
+        }.joined(separator: "|")
+        if allowCached, let hit = pageMemory[key], (0..<15).contains(Date().timeIntervalSince(hit.date)) {
+            displayedFilters = requestedFilters
+            cachedList = false; pageFailed = false
+            page = hit.page; offset = start; loading = false; message = notice
+            return
+        }
+        if !allowCached { resetPages() }
         loading = true
         message = ""
         task = Task { [weak self] in
@@ -99,8 +158,10 @@ private final class TheaterModel: ObservableObject {
                     self.requestPage(0, notice: "片库已更新，已返回第一页")
                     return
                 }
+                self.remember(result, for: key)
                 self.displayedFilters = requestedFilters
                 self.pageFailed = false
+                self.cachedList = false
                 self.page = result; self.offset = start; self.loading = false; self.message = notice
                 if start == 0 && self.filters.isEmpty { self.save(result) }
             } catch {
@@ -109,7 +170,8 @@ private final class TheaterModel: ObservableObject {
                 self.filters = self.displayedFilters
                 self.pageFailed = true
                 let reason = (error as? CinemaFailure)?.localizedDescription ?? "连接中断"
-                self.message = reason + (self.page == nil ? " · 请重试" : " · 仍显示上次列表")
+                self.message = reason + (self.page == nil ? " · 请重试" :
+                    (self.cachedList ? " · 显示最近 24 小时缓存" : " · 仍显示上次列表"))
             }
         }
     }
@@ -133,6 +195,7 @@ private final class TheaterModel: ObservableObject {
     // Only observe the job here. Leaving this screen must never stop the worker.
     func monitor() async {
         guard let client, paired else { return }
+        var retry = 0
         while !Task.isCancelled {
             let ticket = commandID
             if !syncing {
@@ -144,7 +207,11 @@ private final class TheaterModel: ObservableObject {
                         let updated = job?.state == "running" && next.state == "done"
                         let reconnect = statusUnavailable && pageFailed
                         job = next; statusUnavailable = false
-                        if reconnect && !loading { requestPage(offset) }
+                        if !pageFailed { retry = 0 }
+                        if (reconnect || (pageFailed && retry < 3)) && !loading {
+                            retry += 1
+                            requestPage(offset)
+                        }
                         else if (finished || updated) && !loading && message.isEmpty { requestPage(offset) }
                     }
                 } catch {
@@ -215,7 +282,7 @@ struct CinemaView: View {
             // focus environment. Hand off after the transition, once per shortcut.
             guard requestHeaderFocus else { return }
             do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-            guard !Task.isCancelled, requestHeaderFocus else { return }
+            guard !Task.isCancelled, requestHeaderFocus, selected == nil, focused == nil else { return }
             requestHeaderFocus = false
             homeFocus = true
         }
@@ -238,7 +305,9 @@ struct CinemaView: View {
 
     private func handleBack() {
         if selected != nil { selected = nil }
-        else if !model.filters.isEmpty || model.offset > 0 || !search.isEmpty {
+        else if model.offset > 0 {
+            model.requestPage(max(0, model.offset - 60), allowCached: true)
+        } else if !model.filters.isEmpty || !search.isEmpty {
             search = ""; model.filters = [:]; model.requestPage()
         } else { onHome() }
     }
@@ -267,7 +336,7 @@ struct CinemaView: View {
 
     @ViewBuilder private var library: some View {
         HStack(spacing: 18) {
-            TextField("片名、番号、演员", text: $search).frame(minWidth: 220, maxWidth: 360)
+            TextField("搜索片库", text: $search).frame(minWidth: 220, maxWidth: 360)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .onSubmit { apply("q", search) }
             Button("搜索") { apply("q", search) }.buttonStyle(PremiereStyle())
@@ -279,6 +348,22 @@ struct CinemaView: View {
         }.focusSection()
         HStack {
             Text("\(model.page?.total ?? 0) 部").monospacedDigit().fixedSize()
+            if let total = model.page?.total, (61...1_000_000).contains(total) {
+                Menu {
+                    Button("回到第一页") { model.requestPage(0, allowCached: true) }
+                    ForEach(Array(stride(from: 60, to: min(1_000_000, total), by: 600)), id: \.self) { from in
+                        Menu("第 \(from / 60 + 1)–\(min(from + 599, total - 1) / 60 + 1) 页") {
+                            ForEach(Array(stride(from: from, to: min(from + 600, total), by: 60)), id: \.self) { i in
+                                Button("第 \(i / 60 + 1) 页") { model.requestPage(i, allowCached: true) }
+                            }
+                        }
+                    }
+                } label: {
+                    Text("\(model.offset / 60 + 1) / \((total - 1) / 60 + 1) 页")
+                        .monospacedDigit().font(.system(size: 19, weight: .medium))
+                }
+                .accessibilityIdentifier("cinema.pages")
+            }
             if let group = model.filters["queue"] {
                 Text(group == "review" ? "待核对" : group == "pending" ? "待处理" : "失败")
                     .lineLimit(1).foregroundStyle(TVTokens.Color.accent)
@@ -335,10 +420,10 @@ struct CinemaView: View {
                     if page.items.isEmpty { Text("没有匹配的影片").padding(48) }
                     HStack(spacing: 24) {
                         if model.offset > 0 {
-                            Button("上一页") { model.requestPage(max(0, model.offset - 60)) }.buttonStyle(PremiereStyle())
+                            Button("上一页") { model.requestPage(max(0, model.offset - 60), allowCached: true) }.buttonStyle(PremiereStyle())
                         }
                         if model.offset + page.items.count < page.total {
-                            Button("下一页") { model.requestPage(model.offset + 60) }.buttonStyle(PremiereStyle())
+                            Button("下一页") { model.requestPage(model.offset + 60, allowCached: true) }.buttonStyle(PremiereStyle())
                         }
                     }.padding(20)
                 }
@@ -363,8 +448,20 @@ struct CinemaView: View {
     private func facet(_ key: String, _ title: String) -> some View {
         Menu {
             Button("全部" + title) { apply(key, "") }
-            ForEach(model.page?.facets[key] ?? [], id: \.self) { option in
-                Button(option) { apply(key, option) }
+            let options = model.page?.facets[key] ?? []
+            if options.count > 40 {
+                ForEach(Array(stride(from: 0, to: options.count, by: 24)), id: \.self) { i in
+                    let last = min(i + 23, options.count - 1)
+                    Menu(String(options[i].prefix(8)) + " … " + String(options[last].prefix(8))) {
+                        ForEach(Array(options[i...last]), id: \.self) { option in
+                            Button(option) { apply(key, option) }
+                        }
+                    }
+                }
+            } else {
+                ForEach(options, id: \.self) { option in
+                    Button(option) { apply(key, option) }
+                }
             }
         } label: {
             Text(model.filters[key] ?? title).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 146)
@@ -381,15 +478,83 @@ struct CinemaView: View {
     }
 }
 
+private struct PosterFrame: @unchecked Sendable {
+    let image: CGImage
+}
+
+private actor PosterPool {
+    static let shared = PosterPool()
+    private let cache = NSCache<NSURL, CGImage>()
+    private let transport: URLSession
+
+    private init() {
+        cache.countLimit = 56
+        cache.totalCostLimit = 32 * 1024 * 1024
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 3
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 20
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        transport = URLSession(configuration: config)
+    }
+
+    func load(_ url: URL) async -> PosterFrame? {
+        if let image = cache.object(forKey: url as NSURL) { return PosterFrame(image: image) }
+        guard url.scheme == "https", !Task.isCancelled else { return nil }
+        do {
+            // Avoid fetching images for tiles flown past during a long press.
+            try await Task.sleep(for: .milliseconds(90))
+            if let image = cache.object(forKey: url as NSURL) { return PosterFrame(image: image) }
+            let (file, response) = try await transport.download(from: url)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  response.url?.scheme == "https", response.mimeType?.hasPrefix("image/") == true,
+                  let bytes = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  bytes > 0, bytes <= 10_000_000,
+                  let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 520,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  !Task.isCancelled else { return nil }
+            cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+            return PosterFrame(image: image)
+        } catch { return nil }
+    }
+}
+
+private struct CinemaPoster: View {
+    let url: URL
+    let fallback: String
+    @State private var frame: PosterFrame?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        Group {
+            if let frame {
+                Image(decorative: frame.image, scale: 1).resizable().scaledToFit()
+                    .transition(.opacity)
+            } else { Text(fallback).font(.headline).lineLimit(2).minimumScaleFactor(0.65) }
+        }
+        .task(id: url) {
+            frame = nil
+            let next = await PosterPool.shared.load(url)
+            guard !Task.isCancelled else { return }
+            withAnimation(reduced ? nil : .easeOut(duration: 0.16)) { frame = next }
+        }
+        .onDisappear { frame = nil }
+    }
+}
 private struct CinemaTile: View {
     let film: CinemaFilm
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let url = URL(string: film.poster), url.scheme == "https" {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image { image.resizable().scaledToFit() }
-                    else { Text(film.number).font(.headline) }
-                }
+                CinemaPoster(url: url, fallback: film.number)
                 .frame(maxWidth: .infinity).frame(height: 244)
                 .clipShape(RoundedRectangle(cornerRadius: 13))
             }

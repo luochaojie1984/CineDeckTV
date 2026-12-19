@@ -204,3 +204,50 @@ struct LiveRangeTests {
         #expect(source.readCount == 3)
     }
 }
+
+private actor DelayedRangeSource: StreamChunkSource {
+    var calls = 0
+    let cap: Int
+    init(_ cap: Int) { self.cap = cap }
+    func contentLength() async throws -> Int64 { 10_000_000_000 }
+    func read(offset: Int64, length: Int) async throws -> Data {
+        calls += 1
+        try await Task.sleep(nanoseconds: 35_000_000)
+        return Data((0..<min(length, cap)).map { UInt8(truncatingIfNeeded: offset + Int64($0)) })
+    }
+}
+
+@Suite("4K live preview IO")
+struct PreviewIOTests {
+    @Test func overlapAbove4GiB() async throws {
+        let src = DelayedRangeSource(65536)
+        let cache = ReadAheadStreamCache(source: src)
+        try await cache.prepare(totalSize: 10_000_000_000)
+        await cache.setScrubMode(true)
+        let at: Int64 = 7_000_000_000
+        async let a = cache.read(offset: at, length: 6000)
+        async let b = cache.read(offset: at, length: 4096)
+        let (left, right) = try await (a, b)
+        #expect(left.prefix(4096) == right)
+        let count = await src.calls
+        #expect(count == 1)
+    }
+    @Test func shortReadsAndExit() async throws {
+        let src = DelayedRangeSource(1024)
+        let cache = ReadAheadStreamCache(source: src)
+        try await cache.prepare(totalSize: 10_000_000_000)
+        await cache.setScrubMode(true)
+        let bytes = try await cache.read(offset: 301, length: 3050)
+        #expect(bytes.count == 3050)
+        #expect(bytes[3049] == UInt8(truncatingIfNeeded: 3350))
+        let pending = Task { try await cache.read(offset: 500_000, length: 12000) }
+        for _ in 0..<500 {
+            let started = await src.calls
+            if started >= 4 { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        await cache.setScrubMode(false)
+        do { _ = try await pending.value; Issue.record("Obsolete range survived a seek") }
+        catch is CancellationError {}
+    }
+}

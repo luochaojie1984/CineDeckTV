@@ -20,7 +20,7 @@ public struct PlayerScreenView: View {
         case subtitles
         case audio
         case stats
-        case exit
+        case exit, film
     }
 
     @EnvironmentObject private var env: AppEnvironment
@@ -47,7 +47,8 @@ public struct PlayerScreenView: View {
     @State private var nativeExternalActive = false
     @State private var activeEmbeddedSubID: Int32?
     @State private var activeAudioTrackID: Int32?
-    @State private var overlayCues: [SubtitleCue] = []
+    @State private var overlayCues = SubtitleTimeline()
+    @State private var subtitleNotice: String?
 
     @State private var showHUD = false
     @State private var activeDrawer: ActivePlayerDrawer?
@@ -67,6 +68,18 @@ public struct PlayerScreenView: View {
     @State private var statsPollTask: Task<Void, Never>?
     @State private var historySaveTask: Task<Void, Never>?
 
+    @State private var individual: TitleSettings?
+    @State private var marks = EpisodeMarks()
+    @State private var titleKey = ""
+    @State private var marksKey = ""
+    @State private var introChecked = true
+    @State private var creditsChecked = false
+    @State private var creditsPlaying = false
+    @State private var allowAutoNext = true
+    @State private var showFilm = false
+    @State private var filmWasPlaying = false
+    @State private var filmNotice = ""
+    @FocusState private var filmCloseFocus: Bool
     @State private var nextEpisodeEntry: VFSEntry?
     @State private var nextEpisodeCountdown: Int?
     @State private var nextEpisodeTimerTask: Task<Void, Never>?
@@ -79,6 +92,10 @@ public struct PlayerScreenView: View {
     @State private var isCommittingScrub = false
     @State private var scrubEpoch: UInt64 = 0
     @State private var touchpadAccumulatedSeconds: Double = 0
+    @State private var resumePlayingAfterBackground = true
+    @State private var playbackTicket = UUID()
+    @State private var previewWasBackward: Bool?
+    @State private var scrubModeTask: Task<Void, Never>?
     @State private var lastPlayPauseWallTime: CFTimeInterval = 0
     @State private var previewInput = ""
     @FocusState private var videoFocused: Bool
@@ -100,11 +117,11 @@ public struct PlayerScreenView: View {
 
     // Only the topmost presentation accepts navigation input.
     private var hasBlockingOverlay: Bool {
-        errorMessage != nil || nextEpisodeCountdown != nil
+        errorMessage != nil || nextEpisodeCountdown != nil || showFilm
     }
 
     private var isRemoteCaptureActive: Bool {
-        !showHUD && activeDrawer == nil && !hasBlockingOverlay
+        !didDismiss && scenePhase == .active && !showHUD && activeDrawer == nil && !hasBlockingOverlay
     }
 
     private var shouldRenderCustomSubtitleOverlay: Bool {
@@ -138,15 +155,15 @@ public struct PlayerScreenView: View {
 
             if previewOpenHUD && showHUD {
                 SubtitleOverlayView(
-                    cues: [SubtitleCue(start: 0, end: 99999, text: "不要温顺地走进那个良夜 · 橋本環奈 桜沢優 満島黒木")],
+                    timeline: SubtitleTimeline([SubtitleCue(start: 0, end: 99999, text: "不要温顺地走进那个良夜 · 橋本環奈 桜沢優 満島黒木")]),
                     currentTime: 100,
                     style: subtitleStyle,
                     virtualBottomFloor: subtitleVirtualBottomFloor
                 )
             } else if !previewOpenHUD && shouldShowSubtitleOverlayLayer {
                 SubtitleOverlayView(
-                    cues: shouldRenderCustomSubtitleOverlay ? overlayCues : [],
-                    currentTime: coordinator.currentTime,
+                    timeline: shouldRenderCustomSubtitleOverlay ? overlayCues : SubtitleTimeline(),
+                    currentTime: scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime,
                     style: subtitleStyle,
                     virtualBottomFloor: subtitleVirtualBottomFloor,
                     previewFallbackText: activeDrawer == .subtitles
@@ -155,6 +172,17 @@ public struct PlayerScreenView: View {
                 )
             }
 
+            if let note = subtitleNotice {
+                VStack {
+                    Text(note).font(.system(size: 21)).padding(18)
+                        .background(.black.opacity(0.85), in: Capsule()).foregroundStyle(.white)
+                    Spacer()
+                }.padding(.top, 142).allowsHitTesting(false)
+                .task(id: note) {
+                    try? await Task.sleep(for: .seconds(4))
+                    if !Task.isCancelled { subtitleNotice = nil }
+                }
+            }
             if isRemoteCaptureActive {
                 Button {
                     if isFastPlaying { endScrub() }
@@ -204,6 +232,10 @@ public struct PlayerScreenView: View {
                 onTouchpadPanEnded: {
                     touchpadAccumulatedSeconds = 0
                     endTouchpadScrub()
+                },
+                onInteractionCancelled: {
+                    guard !previewOpenHUD, !didDismiss else { return }
+                    if scrub.isScrubbing || isFastPlaying { handlePlayerMenuBack() }
                 }
             )
             .frame(width: 1, height: 1)
@@ -263,7 +295,7 @@ public struct PlayerScreenView: View {
             }
 
             // 播放控制栏 + 贴底设置面板：贴紧 1080p 真实底边且实时测量占用高度作为字幕虚拟底边
-            if showHUD && !hasBlockingOverlay {
+            if showHUD && (!hasBlockingOverlay || showFilm) {
                 LinearGradient(stops: [
                     .init(color: .black.opacity(0.72), location: 0),
                     .init(color: .clear, location: 0.25),
@@ -275,8 +307,8 @@ public struct PlayerScreenView: View {
                 .transition(.opacity)
                 VStack(spacing: 0) {
                     topTransportTools
-                        .disabled(activeDrawer != nil)
-                        .accessibilityHidden(activeDrawer != nil)
+                        .disabled(activeDrawer != nil || showFilm)
+                        .accessibilityHidden(activeDrawer != nil || showFilm)
                     Spacer(minLength: 0)
                     VStack(spacing: 12) {
                         if activeDrawer != nil {
@@ -316,15 +348,25 @@ public struct PlayerScreenView: View {
                                 },
                                 onChangeRate: { rate in
                                     coordinator.setPlaybackRate(rate)
-                                    var copy = env.settings
-                                    copy.playbackRate = rate
-                                    env.update(settings: copy)
+                                    if individual != nil {
+                                        individual?.rate = rate
+                                        writeShelf(changed: titleKey)
+                                    } else {
+                                        var copy = env.settings
+                                        copy.playbackRate = rate
+                                        env.update(settings: copy)
+                                    }
                                 },
                                 onChangeScaling: { scaling in
                                     coordinator.setScalingMode(scaling)
-                                    var copy = env.settings
-                                    copy.scalingPreference = mapScalingBack(scaling)
-                                    env.update(settings: copy)
+                                    if individual != nil {
+                                        individual?.scaling = mapScalingBack(scaling)
+                                        writeShelf(changed: titleKey)
+                                    } else {
+                                        var copy = env.settings
+                                        copy.scalingPreference = mapScalingBack(scaling)
+                                        env.update(settings: copy)
+                                    }
                                 },
                                 onInteraction: {
                                     hudAutoHideTask?.cancel()
@@ -337,8 +379,8 @@ public struct PlayerScreenView: View {
                         }
 
                         floatingTransportHUD
-                            .disabled(activeDrawer != nil)
-                            .accessibilityHidden(activeDrawer != nil)
+                            .disabled(activeDrawer != nil || showFilm)
+                            .accessibilityHidden(activeDrawer != nil || showFilm)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     .padding(.horizontal, 40)
@@ -356,6 +398,7 @@ public struct PlayerScreenView: View {
                 autoNextOverlay(next: next, countdown: countdown)
             }
 
+            if showFilm && errorMessage == nil { filmPanel }
             if let errorMessage {
                 errorOverlay(errorMessage)
             }
@@ -371,9 +414,16 @@ public struct PlayerScreenView: View {
             if oldStyle.forceCustomStyle != newStyle.forceCustomStyle {
                 routeExternalSubtitle(style: newStyle)
             }
-            var copy = env.settings
-            copy.subtitleStyle = newStyle
-            env.update(settings: copy)
+            if individual != nil {
+                if individual?.subtitles != newStyle {
+                    individual?.subtitles = newStyle
+                    writeShelf(changed: titleKey)
+                }
+            } else if env.settings.subtitleStyle != newStyle && !previewOpenHUD {
+                var copy = env.settings
+                copy.subtitleStyle = newStyle
+                env.update(settings: copy)
+            }
         }
         .onChange(of: hudFocus) { _, newFocus in
             if newFocus != nil && showHUD && activeDrawer == nil {
@@ -399,6 +449,7 @@ public struct PlayerScreenView: View {
             }
         }
         .task {
+            scrub.setRefreshRate(UIScreen.main.maximumFramesPerSecond)
             subtitleStyle = env.settings.subtitleStyle
             if previewOpenHUD {
                 subtitleStyle.fontFamily = .kaiti
@@ -421,6 +472,7 @@ public struct PlayerScreenView: View {
             updateIdleTimer()
         }
         .onChange(of: coordinator.currentTime) { _, newValue in
+            evaluateMarks(at: newValue)
             if isFastPlaying {
                 let wallElapsed = CACurrentMediaTime() - fastPlayStartWallTime
                 if wallElapsed >= 0.35 {
@@ -433,6 +485,7 @@ public struct PlayerScreenView: View {
         }
         .onChange(of: errorMessage) { _, error in
                 guard error != nil else { return }
+            showFilm = false
             nextEpisodeTimerTask?.cancel()
             nextEpisodeCountdown = nil
             if isFastPlaying { endScrub() }
@@ -453,16 +506,21 @@ public struct PlayerScreenView: View {
             guard !previewOpenHUD, !didDismiss else { return }
             switch newPhase {
             case .background:
+                resumePlayingAfterBackground = (scrub.isScrubbing || isFastPlaying || isCommittingScrub)
+                    ? wasPlayingBeforeScrub : coordinator.isPlaying
+                if showFilm { resumePlayingAfterBackground = filmWasPlaying; showFilm = false }
+                nextEpisodeTimerTask?.cancel()
+                nextEpisodeCountdown = nil
                 scrubEpoch &+= 1
                 isCommittingScrub = false
-                let pos = scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime
-                if pos > 0 {
-                    resumePositionAfterBackground = pos
-                }
+                playbackTicket = UUID()
+                scrubEngine.cancelPending()
+                scrubModeTask?.cancel()
+                resumePositionAfterBackground = scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime
                 if isFastPlaying {
                     isFastPlaying = false
                     coordinator.setMuted(false)
-                    coordinator.setPlaybackRate(env.settings.playbackRate)
+                    coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
                 }
                 scrub.cancelAll()
                 scrubFramePresenter.clear()
@@ -505,8 +563,8 @@ public struct PlayerScreenView: View {
     private var currentEngineOptions: EngineLoadOptions {
         EngineLoadOptions(
             hardwareDecode: env.settings.decodePreference != .software,
-            playbackRate: env.settings.playbackRate,
-            scaling: mapScaling(env.settings.scalingPreference),
+            playbackRate: individual?.rate ?? env.settings.playbackRate,
+            scaling: mapScaling(individual?.scaling ?? env.settings.scalingPreference),
             cacheBytes: env.settings.clampedCacheBytes
         )
     }
@@ -552,7 +610,7 @@ public struct PlayerScreenView: View {
         if isFastPlaying {
             isFastPlaying = false
             coordinator.setMuted(false)
-            coordinator.setPlaybackRate(env.settings.playbackRate)
+            coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
         }
         scrubPrepareTask?.cancel()
         scrubPrepareTask = nil
@@ -570,10 +628,8 @@ public struct PlayerScreenView: View {
         streamCache = nil
         await env.resetProvider(for: source.id)
 
-        let resumeAt = resumePositionAfterBackground > 0
-            ? resumePositionAfterBackground
-            : (coordinator.currentTime > 0 ? coordinator.currentTime : initialResumePosition)
-        await startPlayback(for: activeEntry, startAt: resumeAt)
+        let resumeAt = max(0, resumePositionAfterBackground)
+        await startPlayback(for: activeEntry, startAt: resumeAt, restoring: true)
     }
 
     private func appendSmokeStatus(_ event: String) {
@@ -585,7 +641,15 @@ public struct PlayerScreenView: View {
         try? existing.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func startPlayback(for item: VFSEntry, startAt: Double) async {
+    private func startPlayback(for item: VFSEntry, startAt: Double, restoring: Bool = false) async {
+        let ticket = UUID()
+        playbackTicket = ticket
+        let restorePaused = restoring && !resumePlayingAfterBackground
+        nextEpisodeTimerTask?.cancel()
+        nextEpisodeTimerTask = nil
+        nextEpisodeCountdown = nil
+        historySaveTask?.cancel()
+        scrubModeTask?.cancel()
         scrubEpoch &+= 1
         isCommittingScrub = false
         scrub.cancelAll()
@@ -598,12 +662,15 @@ public struct PlayerScreenView: View {
         errorMessage = nil
         didScheduleScrubWarmup = false
         appendSmokeStatus("start-playback")
-        let effectiveStartAt = env.settings.enableResumePlayback ? startAt : 0
+        let effectiveStartAt = (restoring || env.settings.enableResumePlayback) ? startAt : 0
+        allowAutoNext = true
+        configureItem(item, resumeAt: effectiveStartAt, restoring: restoring)
 
         scrubPrepareTask?.cancel()
         scrubPrepareTask = nil
         scrubFramePresenter.clear()
         await scrubEngine.close()
+        guard playbackTicket == ticket, !didDismiss else { return }
         scrubEngine = LiveKeyframeScrubEngine()
 
         if let oldProxy = proxy {
@@ -615,7 +682,7 @@ public struct PlayerScreenView: View {
             var openedProvider: (any VFSProvider)?
             var openedURL: URL?
             for attempt in 1...2 {
-                guard !didDismiss else { return }
+                guard !didDismiss, ticket == playbackTicket else { return }
                 if attempt > 1 {
                     await env.resetProvider(for: source.id)
                 }
@@ -624,7 +691,6 @@ public struct PlayerScreenView: View {
                     let chunkSource = try await provider.makeChunkSource(path: item.path)
                     let cacheConfig = buildCacheConfig()
                     let cache = ReadAheadStreamCache(source: chunkSource, config: cacheConfig)
-                    self.streamCache = cache
 
                     let ext = (item.name as NSString).pathExtension.lowercased()
                     let totalSize = try await chunkSource.contentLength()
@@ -637,6 +703,8 @@ public struct PlayerScreenView: View {
                         }
                     }
                     try await cache.prepare(totalSize: totalSize, moovOffset: moovOffset, moovLength: moovLength)
+                    guard !didDismiss, ticket == playbackTicket else { return }
+                    self.streamCache = cache
 
                     let proxy = LocalHTTPStreamProxy(cache: cache)
                     try proxy.ensureRunning(forceRestart: attempt > 1, preferredPort: 0)
@@ -650,9 +718,12 @@ public struct PlayerScreenView: View {
                     appendSmokeStatus("proxy-ready")
 
                     coordinator.onPreparedForSmokeTest = {
+                        guard playbackTicket == ticket, !didDismiss else { return }
+                        if restorePaused { coordinator.pause() }
                         appendSmokeStatus(coordinator.activeEngine == .mpv ? "mpv-prepared " + coordinator.statusText : "fs-prepared")
                     }
                     coordinator.onFirstFrameForSmokeTest = {
+                        guard playbackTicket == ticket, !didDismiss else { return }
                         appendSmokeStatus("first-frame")
                         #if targetEnvironment(simulator)
                         if env.smokeTestPlayback != nil && coordinator.activeEngine == .mpv {
@@ -672,6 +743,7 @@ public struct PlayerScreenView: View {
                         scheduleDelayedScrubWarmup(provider: provider, streamURL: url, itemPath: item.path)
                     }
                     coordinator.onPlaybackFinished = {
+                        guard playbackTicket == ticket, !didDismiss else { return }
                         Task { @MainActor in await handlePlaybackEnded(currentItem: item) }
                     }
                     coordinator.load(
@@ -681,10 +753,12 @@ public struct PlayerScreenView: View {
                         options: currentEngineOptions,
                         preference: mapPreference(env.settings.enginePreference)
                     )
+                    if restorePaused { coordinator.pause() }
                     coordinator.applySubtitleStyle(subtitleStyle)
                     openedProvider = provider
                     break
                 } catch {
+                    guard ticket == playbackTicket, !didDismiss else { return }
                     if let failedProxy = self.proxy {
                         self.proxy = nil
                         failedProxy.stop()
@@ -696,7 +770,8 @@ public struct PlayerScreenView: View {
                 }
             }
 
-            guard let provider = openedProvider, let streamURL = openedURL, !didDismiss else { return }
+            guard let provider = openedProvider, let streamURL = openedURL, !didDismiss,
+                  ticket == playbackTicket else { return }
 
             scheduleDelayedScrubWarmup(provider: provider, streamURL: streamURL, itemPath: item.path)
             #if targetEnvironment(simulator)
@@ -732,7 +807,7 @@ public struct PlayerScreenView: View {
     private func verifyLivePreview(url: URL) async {
         let probe = LiveKeyframeScrubEngine()
         await probe.prepare(url: url)
-        for (target, reverse) in [(0.3, false), (2.6, false), (1.1, true)] {
+        for (target, reverse) in [(0.3, false), (2.6, false), (1.1, true), (8.5, false), (4.2, true), (9.4, false), (0.7, true)] {
             let start = CACurrentMediaTime()
             let result = await probe.decodePreviewFrame(at: target, requestedSpeed: 8, backward: reverse)
             guard case .frame(let frame) = result, abs(frame.actualTime - target) <= 0.11 else {
@@ -770,7 +845,8 @@ public struct PlayerScreenView: View {
         nativeExternalActive = false
         activeExternalSubPath = nil
         activeExternalLocalURL = nil
-        overlayCues = []
+        overlayCues = SubtitleTimeline()
+        subtitleNotice = nil
     }
 
     private func routeExternalSubtitle(style: SubtitleStyleConfig) {
@@ -803,60 +879,260 @@ public struct PlayerScreenView: View {
             let provider = try await env.provider(for: source)
             let raw = try await provider.read(path: candidate.path, offset: 0, length: 8 * 1024 * 1024)
             guard token == subtitleRequest, !Task.isCancelled, !didDismiss else { return }
-            let decoded = SubtitleEncodingDetector.detect(raw)
-            let clean = decoded.text.replacingOccurrences(of: "\u{FEFF}", with: "")
-                .replacingOccurrences(of: "\u{0000}", with: "")
-            let utf8Data = Data(clean.utf8)
-
-            let baseDir = (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                           ?? URL(fileURLWithPath: NSTemporaryDirectory()))
-                .appendingPathComponent("CineDeckTV/Subtitles", isDirectory: true)
-            try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
             let ext = (candidate.fileName as NSString).pathExtension.lowercased()
-            let safeName = "\(UInt(bitPattern: candidate.path.hashValue)).\(ext.isEmpty ? "srt" : ext)"
-            let localURL = baseDir.appendingPathComponent(safeName)
-            try utf8Data.write(to: localURL, options: .atomic)
+            let identity = source.id.uuidString + "|" + candidate.path
+            let (timeline, localURL) = try await Task.detached(priority: .utility) {
+                let decoded = SubtitleEncodingDetector.detect(raw)
+                let clean = decoded.text.replacingOccurrences(of: "\u{FEFF}", with: "")
+                    .replacingOccurrences(of: "\u{0000}", with: "")
+                let baseDir = FileManager.default.temporaryDirectory.appendingPathComponent("CineDeckTV/Subtitles", isDirectory: true)
+                try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+                let suffix = ["srt","vtt","ass","ssa"].contains(ext) ? ext : "srt"
+                let file = baseDir.appendingPathComponent("\(UInt(bitPattern: identity.hashValue)).\(suffix)")
+                let cues = SubtitleParser.parse(text: clean, fileExtension: suffix)
+                try Data(clean.utf8).write(to: file, options: .atomic)
+                return (SubtitleTimeline(cues), file)
+            }.value
+            guard token == subtitleRequest, !Task.isCancelled, !didDismiss else { return }
+            guard !timeline.isEmpty || (coordinator.activeEngine == .fsplayer && !subtitleStyle.forceCustomStyle)
+            else { subtitleNotice = "没有可显示的字幕，请换一条字幕轨"; return }
 
             activeExternalSubPath = candidate.path
             activeExternalLocalURL = localURL
             activeEmbeddedSubID = nil
-            overlayCues = SubtitleParser.parse(text: clean, fileExtension: ext)
+            overlayCues = timeline
             routeExternalSubtitle(style: subtitleStyle)
         } catch {
             guard token == subtitleRequest, !Task.isCancelled, !didDismiss else { return }
-            errorMessage = "加载外挂字幕失败：\(error.localizedDescription)"
+            subtitleNotice = "字幕读取失败，影片继续播放，请切换字幕轨"
         }
     }
 
+    private struct TitleSettings: Codable {
+        var rate: Double
+        var scaling: AppSettings.ScalingPreference
+        var subtitles: SubtitleStyleConfig
+    }
+    private struct Shelf: Codable {
+        var titles: [String: TitleSettings] = [:]
+        var seasons: [String: EpisodeMarks] = [:]
+        var recent: [String] = []
+        mutating func touch(_ key: String) {
+            recent.removeAll { $0 == key }
+            recent.append(key)
+            while recent.count > 384 {
+                let id = recent.removeFirst()
+                titles[id] = nil
+                seasons[id] = nil
+            }
+        }
+    }
+    private static let shelfKey = "cinedeck.playback.rules.v1"
+    private func readShelf() -> Shelf {
+        guard !previewOpenHUD, env.smokeTestPlayback == nil,
+              let bytes = UserDefaults.standard.data(forKey: Self.shelfKey),
+              let s = try? JSONDecoder().decode(Shelf.self, from: bytes) else { return Shelf() }
+        return s
+    }
+    private func writeShelf(changed key: String) {
+        guard !previewOpenHUD, env.smokeTestPlayback == nil else { return }
+        var s = readShelf()
+        if key == titleKey { s.titles[key] = individual }
+        else { s.seasons[key] = marks == EpisodeMarks() ? nil : marks }
+        s.touch(key)
+        do {
+            let data = try JSONEncoder().encode(s)
+            guard data.count < 700_000 else { filmNotice = "存储空间不足，当前设置仅本次有效"; return }
+            UserDefaults.standard.set(data, forKey: Self.shelfKey)
+        } catch { filmNotice = "保存失败，当前设置仅本次有效" }
+    }
+    private func configureItem(_ item: VFSEntry, resumeAt position: Double, restoring: Bool) {
+        let series = EpisodeKey(item.name)
+        let directory = (item.path as NSString).deletingLastPathComponent
+        let id = source.id.uuidString + "|"
+        titleKey = "m:" + id + item.path
+        marksKey = "t:" + id + (series.map { directory + "|" + $0.series } ?? item.path)
+        let saved = readShelf()
+        individual = saved.titles[titleKey]
+        marks = saved.seasons[marksKey] ?? EpisodeMarks()
+        subtitleStyle = individual?.subtitles ?? env.settings.subtitleStyle
+        introChecked = restoring || position >= 4
+        creditsChecked = false
+        creditsPlaying = false
+        filmNotice = ""
+    }
+    private func changeScope() {
+        if individual == nil {
+            individual = TitleSettings(rate: env.settings.playbackRate,
+                                       scaling: env.settings.scalingPreference, subtitles: subtitleStyle)
+            filmNotice = "本片单独记住倍速、画面比例和字幕样式"
+        } else {
+            individual = nil
+            subtitleStyle = env.settings.subtitleStyle
+            coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
+            coordinator.setScalingMode(mapScaling(env.settings.scalingPreference))
+            filmNotice = "本片恢复全局设置"
+        }
+        writeShelf(changed: titleKey)
+    }
+    private func evaluateMarks(at time: Double) {
+        guard !previewOpenHUD, !didDismiss, scenePhase == .active, !showFilm, !showHUD,
+              !hasBlockingOverlay, !scrub.isScrubbing, !isCommittingScrub, !isFastPlaying,
+              coordinator.isPlaying, !coordinator.isBuffering, time > 0, coordinator.duration > 0 else { return }
+        let duration = coordinator.duration
+        if !introChecked {
+            introChecked = true
+            if let end = marks.introTarget(position: time, duration: duration) {
+                coordinator.seek(to: end, accurate: true)
+                subtitleNotice = "已跳过片头 · 在「本片」中可以清除标记"
+                return
+            }
+        }
+        guard !creditsChecked, env.settings.autoPlayNextEpisode, let next = nextEpisodeEntry,
+              let boundary = marks.creditsStart(duration: duration), time >= boundary else { return }
+        creditsChecked = true
+        guard time - boundary <= 2 else { return }
+        creditsPlaying = true
+        scheduleNext(next)
+    }
+    private func markPoint(intro: Bool) {
+        let t = coordinator.currentTime, d = coordinator.duration
+        guard t.isFinite, d.isFinite, d > 0 else { filmNotice = "请等影片开始播放后再标记"; return }
+        var copy = marks
+        if intro {
+            copy.introEnd = t
+            guard copy.introTarget(position: 0, duration: d) != nil else {
+                filmNotice = "请在前 25% 标记片头结束（5 秒至 10 分钟）"; return
+            }
+            introChecked = true
+            filmNotice = "下次从头播放时生效，续播位置不会被覆盖"
+        } else {
+            copy.creditsLength = d - t
+            copy.referenceDuration = d
+            guard copy.creditsStart(duration: d) != nil else {
+                filmNotice = "请在后 20% 标记片尾（剩余 8 秒至 10 分钟）"; return
+            }
+            creditsChecked = true
+            filmNotice = "下次开启连播且有下一集时生效，可按返回取消"
+        }
+        marks = copy
+        writeShelf(changed: marksKey)
+    }
+    private func closeFilm() {
+        showFilm = false
+        if filmWasPlaying && scenePhase == .active && !didDismiss { coordinator.play() }
+        claimHUDFocus(.film)
+        scheduleHUDAutoHide()
+    }
+    private func playNext(_ next: VFSEntry) {
+        nextEpisodeTimerTask?.cancel()
+        nextEpisodeTimerTask = nil
+        nextEpisodeCountdown = nil
+        saveCurrentProgress()
+        showFilm = false
+        hideTransport()
+        Task { await startPlayback(for: next, startAt: 0) }
+    }
+    private func cancelNext() {
+        nextEpisodeTimerTask?.cancel()
+        nextEpisodeTimerTask = nil
+        nextEpisodeCountdown = nil
+        if creditsPlaying {
+            creditsPlaying = false
+            allowAutoNext = false
+            videoFocused = true
+        } else {
+            // At EOF there is no active video to focus.
+            dismissPlayer()
+        }
+    }
+    private var filmPanel: some View {
+        ZStack {
+            Color.black.opacity(0.72).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 23) {
+                Text(activeEntry.name).font(.system(size: 34, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle)
+                Text("本片设置").font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.accent)
+                HStack(spacing: 24) {
+                    Button("返回播放") { closeFilm() }
+                        .focused($filmCloseFocus)
+                        .accessibilityIdentifier("film.close")
+                    Button(individual == nil ? "启用独立设置" : "恢复全局设置") { changeScope() }
+                        .accessibilityIdentifier("film.scope")
+                    if let next = nextEpisodeEntry {
+                        Button("下一集") { playNext(next) }
+                    }
+                }.focusSection()
+                Text(individual == nil ? "倍速、画面比例、字幕样式跟随全局" : "倍速、画面比例、字幕样式仅应用于本片")
+                    .font(.system(size: 23))
+                Divider()
+                Text(EpisodeKey(activeEntry.name) == nil ? "片头片尾 · 仅本片" : "片头片尾 · 同目录、同剧、同季共用")
+                    .foregroundStyle(TVTokens.Color.accent).font(TVTokens.Typography.secondary)
+                HStack(spacing: 24) {
+                    Button("记为片头结束") { markPoint(intro: true) }
+                    Button("记为片尾开始") { markPoint(intro: false) }
+                    Button("清除标记") {
+                        marks = EpisodeMarks()
+                        filmNotice = "已清除片头片尾标记"
+                        writeShelf(changed: marksKey)
+                    }
+                }.focusSection()
+                Text("当前 \(formatTime(coordinator.currentTime))  ·  片头 \(marks.introEnd.map { formatTime($0) } ?? "未设置")  ·  片尾时长 \(marks.creditsLength.map { formatTime($0) } ?? "未设置")")
+                    .font(.system(size: 22)).monospacedDigit()
+                Text(filmNotice.isEmpty ? "仅按标记跳过，下一集必须连续且版本唯一。" : filmNotice)
+                    .font(.system(size: 22, weight: .medium)).foregroundStyle(TVTokens.Color.accent).lineLimit(2)
+            }
+            .frame(maxWidth: 1150, alignment: .leading).padding(48)
+            .tvGlassSurface(cornerRadius: 32)
+            .buttonStyle(PremiereStyle())
+            .defaultFocus($filmCloseFocus, true, priority: .userInitiated)
+            .onAppear { filmCloseFocus = true }
+        }
+    }
     private func resolveNextEpisode(provider: any VFSProvider, currentItem: VFSEntry) async {
+        guard EpisodeKey(currentItem.name) != nil else { return }
+        let ticket = playbackTicket
         let parent = (currentItem.path as NSString).deletingLastPathComponent
         guard let siblings = try? await provider.list(path: parent) else { return }
-        guard activeEntry.path == currentItem.path, !didDismiss else { return }
-        let videos = siblings.filter { $0.isVideo }
-        if let idx = videos.firstIndex(where: { $0.path == currentItem.path }), idx + 1 < videos.count {
-            nextEpisodeEntry = videos[idx + 1]
-        } else {
-            nextEpisodeEntry = nil
-        }
+        guard activeEntry.path == currentItem.path, !didDismiss, !Task.isCancelled else { return }
+        let next = await Task.detached(priority: .utility) { () -> VFSEntry? in
+            let videos = siblings.filter { $0.isVideo && ($0.size == 0 || $0.size >= 10 * 1024 * 1024) }
+            guard let i = EpisodeKey.next(after: currentItem.name, in: videos.map(\.name)) else { return nil }
+            return videos[i]
+        }.value
+        guard !didDismiss, !Task.isCancelled, ticket == playbackTicket else { return }
+        nextEpisodeEntry = next
     }
 
     private func handlePlaybackEnded(currentItem: VFSEntry) async {
+        guard currentItem.path == activeEntry.path, !didDismiss, !needsForegroundRecovery,
+              nextEpisodeCountdown == nil else { return }
         saveCurrentProgress()
-        guard env.settings.autoPlayNextEpisode, let next = nextEpisodeEntry else {
+        guard allowAutoNext, env.settings.autoPlayNextEpisode, let next = nextEpisodeEntry else {
             dismissPlayer()
             return
         }
         if isFastPlaying { endScrub() }
+        creditsPlaying = false
+        scheduleNext(next)
+    }
+
+    private func scheduleNext(_ next: VFSEntry) {
         hideTransport()
+        let ticket = playbackTicket
         nextEpisodeCountdown = 3
         nextEpisodeTimerTask?.cancel()
         nextEpisodeTimerTask = Task { @MainActor in
             for tick in stride(from: 2, through: 0, by: -1) {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if Task.isCancelled { return }
+                guard !Task.isCancelled, !didDismiss, playbackTicket == ticket,
+                      nextEpisodeCountdown != nil, scenePhase == .active else {
+                    if !Task.isCancelled { nextEpisodeCountdown = nil }
+                    return
+                }
                 if tick == 0 {
-                    nextEpisodeCountdown = nil
-                    await startPlayback(for: next, startAt: 0)
+                    nextEpisodeTimerTask = nil
+                    playNext(next)
                 } else {
                     nextEpisodeCountdown = tick
                 }
@@ -894,18 +1170,21 @@ public struct PlayerScreenView: View {
         isCommittingScrub = false
         scrubEpoch &+= 1
         scrubFramePresenter.beginScrubSession()
+        previewWasBackward = nil
         scrubEngine.resetTracking()
         coordinator.pause()
         coordinator.setMuted(true)
         proxy?.setScrubMode(true)
-        Task {
-            await streamCache?.setScrubMode(true)
-        }
+        let cache = streamCache
+        scrubModeTask?.cancel()
+        scrubModeTask = Task { if !Task.isCancelled { await cache?.setScrubMode(true) } }
     }
 
     private func previewScrubFrame(at target: TimeInterval) async -> TimeInterval {
         let epoch = scrubEpoch
         let backward = scrub.movingBackward
+        if let old = previewWasBackward, old != backward { scrubEngine.resetTracking() }
+        previewWasBackward = backward
         if scrubEngine.isReady {
             let outcome = await scrubEngine.decodePreviewFrame(
                 at: target,
@@ -916,7 +1195,7 @@ public struct PlayerScreenView: View {
             guard scrub.isScrubbing, !isCommittingScrub, scrubEpoch == epoch, !Task.isCancelled else {
                 return target
             }
-            guard backward == scrub.movingBackward else {
+            guard backward == scrub.movingBackward, scrub.shouldPresent(target) else {
                 scrubEngine.resetTracking()
                 return .nan
             }
@@ -933,9 +1212,10 @@ public struct PlayerScreenView: View {
         guard scrub.isScrubbing, !isCommittingScrub, scrubEpoch == epoch, !Task.isCancelled else {
             return target
         }
-        // A fallback seek updates the playback surface, not the independent preview layer.
+        guard backward == scrub.movingBackward, scrub.shouldPresent(target) else { return .nan }
         let time = await coordinator.seekToKeyframePreview(at: target)
-        guard epoch == scrubEpoch, !Task.isCancelled, scrub.isScrubbing else { return .nan }
+        guard epoch == scrubEpoch, !Task.isCancelled, backward == scrub.movingBackward,
+              scrub.shouldPresent(target) else { return .nan }
         scrubFramePresenter.clear()
         scrubFramePresenter.beginScrubSession()
         return time
@@ -947,6 +1227,8 @@ public struct PlayerScreenView: View {
         let shouldResume = wasPlayingBeforeScrub
         scrubFramePresenter.stopAcceptingFrames()
         scrubEngine.cancelPending()
+        await scrubModeTask?.value
+        guard epoch == scrubEpoch, !didDismiss else { return }
         await streamCache?.setScrubMode(false)
         guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
         proxy?.setScrubMode(false)
@@ -1021,7 +1303,7 @@ public struct PlayerScreenView: View {
         if isFastPlaying {
             isFastPlaying = false
             coordinator.setMuted(false)
-            coordinator.setPlaybackRate(env.settings.playbackRate)
+            coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
             if !wasPlayingBeforeScrub { coordinator.pause() }
             return
         }
@@ -1085,11 +1367,11 @@ public struct PlayerScreenView: View {
         hudFocus = target
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 55_000_000)
-            if showHUD && activeDrawer == nil && hudFocus == nil {
+            if showHUD && !showFilm && activeDrawer == nil && hudFocus == nil {
                 hudFocus = target
             }
             try? await Task.sleep(nanoseconds: 110_000_000)
-            if showHUD && activeDrawer == nil && hudFocus == nil {
+            if showHUD && !showFilm && activeDrawer == nil && hudFocus == nil {
                 hudFocus = target
             }
         }
@@ -1097,7 +1379,7 @@ public struct PlayerScreenView: View {
 
     private func scheduleHUDAutoHide() {
         hudAutoHideTask?.cancel()
-        guard activeDrawer == nil, !previewOpenHUD else { return }
+        guard activeDrawer == nil, !showFilm, !previewOpenHUD else { return }
         hudAutoHideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             if !Task.isCancelled && activeDrawer == nil {
@@ -1119,7 +1401,8 @@ public struct PlayerScreenView: View {
         historySaveTask = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
-                if env.settings.enableResumePlayback && coordinator.currentTime > 5 {
+                guard !Task.isCancelled, !didDismiss, activeEntry.path == item.path else { return }
+                if !scrub.isScrubbing && !isCommittingScrub && env.settings.enableResumePlayback && coordinator.currentTime > 5 {
                     env.recordHistory(source: source, path: item.path, title: item.name, position: coordinator.currentTime, duration: coordinator.duration)
                 }
             }
@@ -1133,6 +1416,8 @@ public struct PlayerScreenView: View {
     }
 
     private func teardownTasks() {
+        scrubModeTask?.cancel()
+        scrubEngine.cancelPending()
         hudAutoHideTask?.cancel()
         statsPollTask?.cancel()
         historySaveTask?.cancel()
@@ -1158,9 +1443,10 @@ public struct PlayerScreenView: View {
         guard !didDismiss else { return }
         if errorMessage != nil {
             dismissPlayer()
+        } else if showFilm {
+            closeFilm()
         } else if nextEpisodeCountdown != nil {
-            nextEpisodeTimerTask?.cancel()
-            nextEpisodeCountdown = nil
+            cancelNext()
         } else if isFastPlaying {
             endScrub()
             coordinator.seek(to: fastPlayAnchorTime, accurate: true)
@@ -1319,6 +1605,20 @@ public struct PlayerScreenView: View {
                 .focused($hudFocus, equals: .exit)
                 .accessibilityIdentifier("hud.exit")
                 Spacer()
+            Button {
+                hudAutoHideTask?.cancel()
+                filmWasPlaying = coordinator.isPlaying
+                if filmWasPlaying { coordinator.pause() }
+                hudFocus = nil
+                showFilm = true
+            } label: {
+                Label("本片", systemImage: "bookmark")
+                    .font(.system(size: 20, weight: .bold))
+                    .padding(.horizontal, 20).padding(.vertical, 11)
+            }
+            .buttonStyle(TVPlayerOptionButtonStyle(isSelected: individual != nil))
+            .focused($hudFocus, equals: .film)
+            .accessibilityIdentifier("hud.film")
                 Button {
                     hudAutoHideTask?.cancel()
                     let nextDrawer: ActivePlayerDrawer? = (activeDrawer == .decodeAndEngine ? nil : .decodeAndEngine)
@@ -1476,14 +1776,11 @@ public struct PlayerScreenView: View {
                         .lineLimit(2)
                     HStack(spacing: 12) {
                         Button("立即播放") {
-                            nextEpisodeTimerTask?.cancel()
-                            nextEpisodeCountdown = nil
-                            Task { await startPlayback(for: next, startAt: 0) }
+                            playNext(next)
                         }
                         .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
-                        Button("取消") {
-                            nextEpisodeTimerTask?.cancel()
-                            nextEpisodeCountdown = nil
+                        Button(creditsPlaying ? "继续看片尾" : "结束播放") {
+                            cancelNext()
                         }
                         .buttonStyle(TVPlayerOptionButtonStyle(isSelected: false, accentTint: TVTokens.Color.accent, cornerRadius: 999))
                     }
@@ -1492,8 +1789,8 @@ public struct PlayerScreenView: View {
                 .padding(24)
                 .frame(width: 540)
                 .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
-                .padding(.trailing, 40)
-                .padding(.bottom, 20)
+                .padding(.trailing, 100)
+                .padding(.bottom, 78)
             }
         }
     }

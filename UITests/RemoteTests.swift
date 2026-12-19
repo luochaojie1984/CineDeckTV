@@ -153,6 +153,36 @@ final class RemoteTests: XCTestCase {
         check(app, "home.cinema")
     }
     @MainActor
+    func testModePersistence() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview-screen=home", "--mode-test=" + UUID().uuidString]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let all = app.descendants(matching: .any)
+        let hero = all.matching(identifier: "home.hero").firstMatch
+        let shortcut = all.matching(identifier: "home.cinema").firstMatch
+        check(app, "home.hero")
+        for _ in 0..<3 {
+            if hero.hasFocus || shortcut.hasFocus { break }
+            remote.press(.down)
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        if hero.hasFocus { remote.press(.right) }
+        check(app, "home.cinema", focused: true)
+        remote.press(.select)
+        check(app, "cinema.home", focused: true)
+        app.terminate()
+        app.launch()
+        check(app, "cinema.pair")
+        check(app, "cinema.home", focused: true)
+        remote.press(.select)
+        check(app, "home.hero")
+        app.terminate()
+        app.launch()
+        check(app, "home.cinema")
+        check(app, "home.hero")
+    }
+    @MainActor
     func testNestedViews() {
         let folder = open("browser-long")
         check(folder, "browser.parent")
@@ -184,6 +214,15 @@ final class RemoteTests: XCTestCase {
         remote.press(.select)
         check(app, "drawer.decode", focused: true)
         remote.press(.menu)
+        check(app, "hud.decodeAndEngine", focused: true)
+        remote.press(.left)
+        check(app, "hud.film", focused: true)
+        remote.press(.select)
+        check(app, "film.close", focused: true)
+        check(app, "film.scope")
+        remote.press(.menu)
+        check(app, "hud.film", focused: true)
+        remote.press(.right)
         check(app, "hud.decodeAndEngine", focused: true)
         remote.press(.right)
         check(app, "hud.subtitles", focused: true)

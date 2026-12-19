@@ -120,6 +120,7 @@ private final class CinemaTrust: NSObject, URLSessionDelegate, URLSessionTaskDel
 
 struct CinemaService: Sendable {
     let host, key: String
+    let cacheKey: String
     let session: URLSession
     init(code: String) throws {
         let fields = code.components(separatedBy: "|")
@@ -129,6 +130,7 @@ struct CinemaService: Sendable {
               Data(base64Encoded: fields[2])?.count == 32,
               fields[3].count == 43, fields[3].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
         else { throw CinemaFailure.pairing }
+        cacheKey = SHA256.hash(data: Data(code.utf8)).map { String(format: "%02x", $0) }.joined()
         host = fields[1]
         key = fields[3]
         let config = URLSessionConfiguration.ephemeral

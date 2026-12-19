@@ -62,7 +62,7 @@ public struct AppSettingsView: View {
                 Text("设置").font(TVTokens.Typography.pageTitle)
                 Spacer()
                 Image(systemName: "moon.stars").foregroundStyle(TVTokens.Color.accent)
-                Text("CINEDECK    /    0.9.5")
+                Text("CINEDECK    /    0.9.6")
                     .font(.system(size: 18, weight: .semibold)).tracking(3)
                     .foregroundStyle(TVTokens.Color.tertiaryText)
             }
@@ -248,7 +248,7 @@ public struct AppSettingsView: View {
                     tint: TVTokens.Color.accent
                 ) { quietUI = $0 }
                 gridChoices(
-                    items: [(true, "自动连播下一集：开"), (false, "自动连播下一集：关")],
+                    items: [(true, "同剧顺序连播：开"), (false, "同剧顺序连播：关")],
                         columns: 2,
                         selected: env.settings.autoPlayNextEpisode,
                         tint: TVTokens.Color.accent

@@ -61,7 +61,19 @@ public final class MXScrubController: ObservableObject {
     private var lastDecodedRequestTarget: TimeInterval = -.infinity
     private var sessionEpoch: UInt64 = 0
 
-    private let tickIntervalNs: UInt64 = 16_666_667 // ~60 Hz
+    private var tickIntervalNs: UInt64 = PreviewTiming.interval(maxFPS: 60)
+    private var panStart: TimeInterval = 0
+
+    public func setRefreshRate(_ fps: Int) {
+        tickIntervalNs = PreviewTiming.interval(maxFPS: fps)
+    }
+
+    public func shouldPresent(_ request: TimeInterval) -> Bool {
+        let discrete: Bool
+        if case .shortStep = activeMode { discrete = true } else { discrete = false }
+        return isScrubbing && PreviewTiming.accepts(request: request, latest: targetTime,
+                                                     discrete: discrete, dragging: activeMode == .touchpad)
+    }
 
     public init() {}
 
@@ -131,10 +143,11 @@ public final class MXScrubController: ObservableObject {
             continuingSameShortStep = false
         }
 
-        if !continuingSameShortStep {
+        if !isScrubbing {
             beginSession(anchor: currentTime, duration: duration)
         } else {
             currentDuration = duration
+            if !continuingSameShortStep { targetTime = synchronizedDisplayTime }
         }
 
         let dirSign = direction == .forward ? 1.0 : -1.0
@@ -276,6 +289,8 @@ public final class MXScrubController: ObservableObject {
         } else {
             currentDuration = duration
         }
+        panStart = synchronizedDisplayTime
+        targetTime = panStart
         activeMode = .touchpad
         isShowingBar = true
         requestedSpeed = 8.0
@@ -285,8 +300,9 @@ public final class MXScrubController: ObservableObject {
 
     public func updateTouchpadPan(deltaFromOrigin: Double) {
         guard isScrubbing, activeMode == .touchpad else { return }
-        let next = clampTime(anchorTime + deltaFromOrigin, duration: currentDuration)
-        currentDirectionSign = next >= targetTime ? 1.0 : -1.0
+        let next = clampTime(panStart + deltaFromOrigin, duration: currentDuration)
+        guard abs(next - targetTime) > 0.001 else { return }
+        currentDirectionSign = next > targetTime ? 1.0 : -1.0
         targetTime = next
         pendingPreviewTarget = next
     }
@@ -302,7 +318,8 @@ public final class MXScrubController: ObservableObject {
         keepBarBriefly: Bool = false,
         onCommit: @escaping @MainActor (TimeInterval) async -> Void
     ) {
-        let finalTarget = synchronizedDisplayTime
+        guard isScrubbing else { return }
+        let finalTarget = activeMode == .touchpad ? targetTime : synchronizedDisplayTime
         stopLoopsOnly()
         isScrubbing = false
         if !keepBarBriefly {
@@ -345,6 +362,7 @@ public final class MXScrubController: ObservableObject {
     // MARK: - 内部闭环时钟与单飞预览循环
 
     private func beginSession(anchor: TimeInterval, duration: TimeInterval) {
+        stopLoopsOnly()
         sessionEpoch &+= 1
         barHideTask?.cancel()
         isScrubbing = true
@@ -441,7 +459,7 @@ public final class MXScrubController: ObservableObject {
                 let latency = CACurrentMediaTime() - start
                 self.pacer.observe(latency)
                 self.previewLatencyMS = Int((latency * 1000).rounded())
-                guard actual.isFinite, direction == self.currentDirectionSign else { continue }
+                guard actual.isFinite, self.shouldPresent(target), direction == self.currentDirectionSign else { continue }
                 let pts = self.clampTime(actual, duration: self.currentDuration)
                 if self.hasRenderedFrameInSession && abs(pts - self.displayedFrameTime) < 0.001 { continue }
                 self.displayedFrameTime = pts

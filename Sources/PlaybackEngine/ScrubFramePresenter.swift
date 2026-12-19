@@ -150,7 +150,7 @@ final class ScrubCanvasView: UIView {
                 CATransaction.commit()
 
                 let renderer = displayLayer.sampleBufferRenderer
-                if renderer.status == .failed {
+                if renderer.status == .failed || !renderer.isReadyForMoreMediaData {
                     renderer.flush()
                 }
                 renderer.enqueue(sampleBuffer)
@@ -166,8 +166,10 @@ final class ScrubCanvasView: UIView {
             isHidden = false
 
         case .cgImage(let image):
-            displayLayer.isHidden = true
-            displayLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            if !displayLayer.isHidden {
+                displayLayer.isHidden = true
+                displayLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            }
             layer.contents = image
             isHidden = false
         }

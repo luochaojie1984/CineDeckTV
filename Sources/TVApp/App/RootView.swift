@@ -14,7 +14,18 @@ enum MainTab: Hashable {
 
 struct RootView: View {
     @EnvironmentObject private var env: AppEnvironment
-    @AppStorage("cinedeck.cinema.last") private var cinemaLast = false
+    private static var persistenceKey: String {
+        #if targetEnvironment(simulator)
+        if let flag = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--mode-test=") }) {
+            return "cinedeck.tests." + flag
+        }
+        #endif
+        return "cinedeck.cinema.last"
+    }
+    @AppStorage(RootView.persistenceKey) private var cinemaLast = false
+    private var savesMode: Bool {
+        env.smokeTestPlayback == nil && (env.previewScenario == nil || Self.persistenceKey.hasPrefix("cinedeck.tests."))
+    }
     @State private var selectedTab: MainTab = .home
     @State private var cinemaEntry = false
     @State private var cinemaBack = 0
@@ -167,16 +178,22 @@ struct RootView: View {
             if selectedSource == nil {
                 selectedSource = env.sources.first
             }
-            if !didApplyPreviewScenario && env.previewScenario == nil && env.smokeTestPlayback == nil {
+            if !didApplyPreviewScenario && savesMode {
                 didApplyPreviewScenario = true
-                if cinemaLast { selectedTab = .cinema }
+                if cinemaLast {
+                    cinemaEntry = true
+                    selectedTab = .cinema
+                }
             }
             applyPreviewScenarioIfNeeded()
         }
         // tvOS can select a tab just by moving focus across the bar.
         // Don't store a transient landing page while travelling to another tab.
+        .onChange(of: selectedTab) { _, next in
+            if next != .cinema { cinemaEntry = false }
+        }
         .task(id: selectedTab) {
-            guard env.previewScenario == nil, env.smokeTestPlayback == nil,
+            guard savesMode, !Task.isCancelled,
                   selectedTab == .home || selectedTab == .cinema else { return }
             let target = selectedTab
             do { try await Task.sleep(for: .milliseconds(850)) } catch { return }
@@ -192,11 +209,11 @@ struct RootView: View {
     }
 
     private var landing: MainTab {
-        env.previewScenario == nil && cinemaLast ? .cinema : .home
+        savesMode && cinemaLast ? .cinema : .home
     }
 
     private func showMode(_ tab: MainTab) {
-        if env.previewScenario == nil && env.smokeTestPlayback == nil { cinemaLast = tab == .cinema }
+        if savesMode { cinemaLast = tab == .cinema }
         cinemaEntry = tab == .cinema
         selectedTab = tab
     }

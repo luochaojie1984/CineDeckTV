@@ -54,3 +54,26 @@ struct SubtitleParserTests {
         #expect(cues[0].text == "Hello")
     }
 }
+
+@Suite("Seekable bilingual subtitles")
+struct TimelineTests {
+    @Test func longAndShort() {
+        let times = SubtitleTimeline([.init(start: 9, end: 11, text: "乙"),
+                                      .init(start: 2, end: 20, text: "甲")])
+        #expect(times.text(at: 10) == "甲\n乙")
+        #expect(times.text(at: 11) == "甲")
+        #expect(times.text(at: 20) == nil)
+        #expect(times.text(at: 2) == "甲")
+        #expect(times.text(at: .nan) == nil)
+    }
+    @Test func formats() {
+        let ass = "[Events]\nFormat: Start, End, Text\nDialogue: 0:00:01.00,0:00:04.00,{\\p1}m 0 1 l 4 5{\\p0}繁體,简体\\n字幕"
+        let track = SubtitleParser.parse(text: ass, fileExtension: "ass")
+        #expect(track.first?.text == "繁體,简体\n字幕")
+        let vtt = "00:02.000 --> 00:04.000 align:center position:50%\n繁體 &amp; 简体"
+        let cues = SubtitleParser.parse(text: vtt, fileExtension: "vtt")
+        #expect(cues.first?.text == "繁體 & 简体")
+        let utf32 = Data([0xff,0xfe,0,0,0x41,0,0,0])
+        #expect(SubtitleEncodingDetector.detect(utf32).text == "A")
+    }
+}

@@ -56,6 +56,21 @@ public actor ReadAheadStreamCache {
     /// 快进模式专用多窗口自适应 微缓存（与 2 MB 主缓存字典物理隔离）。
     private var previewBytes = LiveRangeWindow()
     private var previewEpoch: UInt64 = 0
+    private struct PendingPreview {
+        let id: UInt64
+        let end: Int64
+        let task: Task<Data, Error>
+    }
+    private var pendingPreview: [Int64: PendingPreview] = [:]
+    private var flightID: UInt64 = 0
+    private var cacheEpoch: UInt64 = 0
+
+    private func clearPreview() {
+        previewEpoch &+= 1
+        for flight in pendingPreview.values { flight.task.cancel() }
+        pendingPreview.removeAll(keepingCapacity: true)
+        previewBytes.reset()
+    }
 
     /// 单队列顺序预读与 in-flight 去重（确保前台紧急读取永远优先于后台预读）。
     private var inFlightLoads: [Int64: Task<Data, Error>] = [:]
@@ -83,8 +98,7 @@ public actor ReadAheadStreamCache {
             // Keep the bounded LRU warm for reverse and resume; scrub misses use a separate window.
             lastSequentialEnd = -1
         } else {
-            previewEpoch &+= 1
-            previewBytes.reset()
+            clearPreview()
         }
     }
 
@@ -188,8 +202,8 @@ public actor ReadAheadStreamCache {
         inFlightLoads.removeAll()
         chunks.removeAll()
         lastUse.removeAll()
-        previewEpoch &+= 1
-        previewBytes.reset()
+        cacheEpoch &+= 1
+        clearPreview()
         recalcCachedBytes()
     }
 
@@ -220,18 +234,67 @@ public actor ReadAheadStreamCache {
             statistics.hits += 1
             return Data(hit)
         }
+        // Overlapping HTTP range requests share a read; partial SMB reads do
+        // not masquerade as EOF. No frame or byte windows persist on disk.
         let epoch = previewEpoch
-        let fetchLen = previewBytes.fetchLength(offset: offset, want: length, size: totalSize,
-                                                base: config.scrubBypassChunkSize)
-        statistics.misses += 1
-        try Task.checkCancellation()
-        let data = try await source.read(offset: offset, length: fetchLen)
-        statistics.bytesFetched += data.count
-        try Task.checkCancellation()
-        if scrubMode && epoch == previewEpoch && data.count <= fetchLen {
-            previewBytes.store(data, at: offset)
+        var result = Data(capacity: length)
+        while result.count < length {
+            try Task.checkCancellation()
+            guard scrubMode, epoch == previewEpoch else { throw CancellationError() }
+            let cursor = offset + Int64(result.count)
+            let need = length - result.count
+            if let hit = previewBytes.lookup(offset: cursor, count: need, partial: true) {
+                statistics.hits += 1
+                result.append(hit)
+                continue
+            }
+            let base: Int64
+            let flight: PendingPreview
+            let owned: Bool
+            if let other = pendingPreview.first(where: { $0.key <= cursor && cursor < $0.value.end }) {
+                base = other.key
+                flight = other.value
+                owned = false
+                statistics.hits += 1
+            } else {
+                let amount = previewBytes.fetchLength(offset: cursor, want: min(need, 2 * 1024 * 1024),
+                    size: totalSize, base: config.scrubBypassChunkSize)
+                let source = self.source
+                flightID &+= 1
+                base = cursor
+                flight = PendingPreview(id: flightID, end: cursor + Int64(amount), task: Task {
+                    try Task.checkCancellation()
+                    return try await source.read(offset: cursor, length: amount)
+                })
+                pendingPreview[cursor] = flight
+                statistics.misses += 1
+                owned = true
+            }
+            let loaded: Data
+            do { loaded = try await flight.task.value }
+            catch {
+                if pendingPreview[base]?.id == flight.id { pendingPreview[base] = nil }
+                throw error
+            }
+            guard scrubMode, epoch == previewEpoch else { throw CancellationError() }
+            guard !loaded.isEmpty, loaded.count <= Int(flight.end - base) else {
+                if pendingPreview[base]?.id == flight.id { pendingPreview[base] = nil }
+                throw URLError(.badServerResponse)
+            }
+            if pendingPreview[base]?.id == flight.id {
+                pendingPreview[base] = nil
+                statistics.bytesFetched += loaded.count
+                previewBytes.store(loaded, at: base)
+            }
+            try Task.checkCancellation()
+            let skip = Int(cursor - base)
+            if skip >= loaded.count {
+                if owned { throw URLError(.badServerResponse) }
+                continue
+            }
+            result.append(contentsOf: loaded.dropFirst(skip).prefix(need))
         }
-        return Data(data.prefix(length))
+        return result
     }
 
     private func obtainMainChunk(_ index: Int64) async throws -> Data {
@@ -241,9 +304,12 @@ public actor ReadAheadStreamCache {
             return existing
         }
 
+        let token = cacheEpoch
         if let task = inFlightLoads[index] {
             statistics.hits += 1
-            return try await task.value
+            let bytes = try await task.value
+            guard token == cacheEpoch else { throw CancellationError() }
+            return bytes
         }
 
         statistics.misses += 1
@@ -269,6 +335,7 @@ public actor ReadAheadStreamCache {
         inFlightLoads[index] = task
         do {
             let data = try await task.value
+            guard token == cacheEpoch else { throw CancellationError() }
             inFlightLoads.removeValue(forKey: index)
             chunks[index] = Data(data)
             touch(index)
@@ -277,7 +344,7 @@ public actor ReadAheadStreamCache {
             recalcCachedBytes()
             return data
         } catch {
-            inFlightLoads.removeValue(forKey: index)
+            if token == cacheEpoch { inFlightLoads.removeValue(forKey: index) }
             throw error
         }
     }

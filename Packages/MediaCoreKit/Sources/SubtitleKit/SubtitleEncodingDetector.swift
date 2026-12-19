@@ -40,6 +40,13 @@ public enum SubtitleEncodingDetector {
             return Result(encoding: .utf8, hadBOM: false, text: "", confidence: 1.0, encodingName: LegacyEncoding.utf8.rawValue)
         }
         let data = Data(rawData)
+        if data.starts(with: [0xFF, 0xFE, 0x00, 0x00]) || data.starts(with: [0x00, 0x00, 0xFE, 0xFF]) {
+            let encoding: String.Encoding = data.first == 0xFF ? .utf32LittleEndian : .utf32BigEndian
+            if let text = String(data: data.dropFirst(4), encoding: encoding) {
+                return Result(encoding: encoding, hadBOM: true, text: normalizeLineEndings(text),
+                              confidence: 1.0, encodingName: "UTF-32")
+            }
+        }
 
         // 1. BOM 优先
         if data.count >= 3, data[0] == 0xEF, data[1] == 0xBB, data[2] == 0xBF {

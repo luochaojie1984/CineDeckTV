@@ -83,7 +83,7 @@ jobs:
           print(f"CFBundleShortVersionString={short_ver} ({build_ver})")
           assert bundle_id == "local.personal.cinedecktv.scraper", f"Unexpected CFBundleIdentifier: {bundle_id}"
           assert display_name == "CineDeck 影院", f"Unexpected CFBundleDisplayName: {display_name}"
-          assert short_ver == "0.9.5" and str(build_ver) == "25", f"Unexpected version: {short_ver} ({build_ver})"
+          assert short_ver == "0.9.6" and str(build_ver) == "26", f"Unexpected version: {short_ver} ({build_ver})"
           PY
           echo "=== CineDeckTV linked libraries ==="
           otool -L "$APP/CineDeckTV"
@@ -111,20 +111,20 @@ jobs:
           PY
       - name: Package unsigned IPA
         run: |
-          rm -rf Payload CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa
+          rm -rf Payload CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa
           mkdir -p Payload
           cp -R "build/Release-appletvos/CineDeckTV.app" Payload/
-          zip -qry "CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa" Payload
+          zip -qry "CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa" Payload
           rm -rf Payload
-          ls -lh CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa
-          sha256sum CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa.sha256
+          ls -lh CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa
+          sha256sum CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa | tee CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa.sha256
       - name: Upload IPA + checksum
         uses: actions/upload-artifact@v4
         with:
-          name: CineDeckTV-Scraper-Dual-v0.9.5-IPA
+          name: CineDeckTV-Scraper-Dual-v0.9.6-IPA
           path: |
-            CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa
-            CineDeckTV-Scraper-Dual-v0.9.5-Unsigned.ipa.sha256
+            CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa
+            CineDeckTV-Scraper-Dual-v0.9.6-Unsigned.ipa.sha256
             engines.json
           retention-days: 30
 
@@ -197,23 +197,27 @@ jobs:
           SMOKE_STATUS="$DATA_DIR/tmp/smoke-status.txt"
           rm -f "$SMOKE_MP4" "$SMOKE_STATUS"
 
-          swift - "$SMOKE_MP4" <<'SWIFT'
+          swift -O - "$SMOKE_MP4" <<'SWIFT'
           import Foundation
           import AVFoundation
           import CoreVideo
 
           let outPath = CommandLine.arguments[1]
           let outURL = URL(fileURLWithPath: outPath)
-          let width = 1280
-          let height = 720
+          let width = 3840
+          let height = 2160
           let fps: Int32 = 30
-          let totalFrames = 450 // 15 seconds: capture playback, not the post-roll view
+          let totalFrames = 360 // 12s synthetic UHD source, no secondary preview file
 
           let writer = try AVAssetWriter(outputURL: outURL, fileType: .mp4)
           let settings: [String: Any] = [
               AVVideoCodecKey: AVVideoCodecType.h264,
               AVVideoWidthKey: width,
-              AVVideoHeightKey: height
+              AVVideoHeightKey: height,
+              AVVideoCompressionPropertiesKey: [
+                  AVVideoMaxKeyFrameIntervalKey: 48,
+                  AVVideoAverageBitRateKey: 16_000_000
+              ]
           ]
           let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
           input.expectsMediaDataInRealTime = false
@@ -259,7 +263,7 @@ jobs:
               }
               CVPixelBufferUnlockBaseAddress(pb, [])
               let pts = CMTime(value: CMTimeValue(frameIndex), timescale: fps)
-              adaptor.append(pb, withPresentationTime: pts)
+              guard adaptor.append(pb, withPresentationTime: pts) else { fatalError("4K sample append failed") }
           }
 
           input.markAsFinished()
@@ -271,7 +275,10 @@ jobs:
           if writer.status != .completed {
               fatalError("AVAssetWriter failed: \(String(describing: writer.error))")
           }
-          print("Generated smoke.mp4 successfully")
+          let movie = AVURLAsset(url: outURL)
+          guard let track = movie.tracks(withMediaType: .video).first,
+                track.naturalSize == CGSize(width: 3840, height: 2160) else { fatalError("UHD dimensions missing") }
+          print("Generated smoke.mp4 successfully: 3840x2160 AVC")
           SWIFT
 
           ls -lh "$SMOKE_MP4"
@@ -363,6 +370,7 @@ jobs:
           grep -q 'testLibraryFocus.*passed' screenshots/remote.txt
           grep -q 'testCinema.*passed' screenshots/remote.txt
           grep -q 'testSwitchModes.*passed' screenshots/remote.txt
+          grep -q 'testModePersistence.*passed' screenshots/remote.txt
           cat screenshots/remote.txt
       - name: Upload tvOS 27 Simulator screenshots
         if: always()
@@ -374,4 +382,5 @@ jobs:
             screenshots/remote.txt
             screenshots/live-preview.txt
             screenshots/mpv-status.txt
+            screenshots/fs-status.txt
           retention-days: 30

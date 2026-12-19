@@ -428,6 +428,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
     }
 
     public func decodePreviewFrame(at targetTime: TimeInterval, requestedSpeed: Double = 8.0, backward: Bool? = nil) async -> ScrubDecodeOutcome {
+        guard targetTime.isFinite, requestedSpeed.isFinite, !Task.isCancelled else { return .unavailable }
         let myGen = latestGeneration.withLock { gen -> UInt64 in
             gen &+= 1
             return gen
@@ -619,7 +620,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                 if requestedSpeed <= 12, !usingSoftwareFallback, targetTime - keyTime > 0.09,
                    let stepped = stepForwardWithoutSeek(
                        ctx: ctx, vTrack: vTrack, targetTime: targetTime, generation: generation,
-                       maxVideoFrames: 64, timeBudget: 0.055, collectReverse: true
+                    maxVideoFrames: 64, timeBudget: 0.055, collectReverse: true,
+                    requestedSpeedForReverse: requestedSpeed
                    ) {
                     let pts = frameSeconds(stepped, vTrack: vTrack, fallback: targetTime)
                     if pts > keyTime && (!lastRenderedTime.isFinite || pts < lastRenderedTime - 0.01) {
@@ -732,7 +734,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         generation: UInt64,
         maxVideoFrames: Int,
         timeBudget: TimeInterval = 0.05,
-        collectReverse: Bool = false
+        collectReverse: Bool = false,
+        requestedSpeedForReverse: Double = 8
     ) -> VideoVTBFrame? {
         guard decoder != nil else { return nil }
 
@@ -742,7 +745,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         var bestFrame: VideoVTBFrame?
         var bestTime: TimeInterval = -.infinity
         var previousSample = -Double.infinity
-
+        var sampleCount = 0
         let deadline = ProcessInfo.processInfo.systemUptime + timeBudget
         while totalPackets < 260 && videoFramesDecoded < maxVideoFrames && ProcessInfo.processInfo.systemUptime < deadline {
             if currentGeneration() != generation || isClosed { return nil }
@@ -759,13 +762,23 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                 videoFramesDecoded += 1
                 let sec = frameSeconds(decoded, vTrack: vTrack, fallback: targetTime)
                 if collectReverse && sec < targetTime - 0.04 && targetTime - sec <= 2.4 &&
-                    sec >= previousSample + 0.12 && currentGeneration() == generation {
-                    previousSample = sec
-                    if !reverseFrames.contains(where: { abs($0.pts - sec) < 0.06 }),
-                       let image = renderPreviewCGImage(from: decoded, rotation: vTrack.rotation),
-                       image.bytesPerRow * image.height <= 1_500_000 {
-                        if reverseFrames.count == 10 { reverseFrames.removeFirst() }
-                        reverseFrames.append((sec, image))
+                    sampleCount < 6 && currentGeneration() == generation,
+                   let cv = decoded.pixelBuffer.cvPixelBuffer {
+                    let stride = PreviewTiming.reverseStride(width: CVPixelBufferGetWidth(cv),
+                        height: CVPixelBufferGetHeight(cv), rate: requestedSpeedForReverse)
+                    // Don't spend the last milliseconds of a seek on thumbnails.
+                    // Hardware frames go directly to the display; only downscaled
+                    // reverse samples are retained, never the 4K decoder surfaces.
+                    if sec >= previousSample + stride &&
+                        ProcessInfo.processInfo.systemUptime < deadline - 0.009 &&
+                        !reverseFrames.contains(where: { abs($0.pts - sec) < 0.06 }) {
+                        previousSample = sec
+                        sampleCount += 1
+                        if let image = renderPreviewCGImage(from: decoded, rotation: vTrack.rotation),
+                           image.bytesPerRow * image.height <= 1_500_000 {
+                            if reverseFrames.count >= 10 { reverseFrames.removeFirst() }
+                            reverseFrames.append((sec, image))
+                        }
                     }
                 }
                 if !bestTime.isFinite || sec >= bestTime {
@@ -845,8 +858,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
 
             let extent = ciImage.extent
             guard extent.width > 0, extent.height > 0 else { return nil }
-            if extent.width > maxPreviewWidth {
-                let scale = maxPreviewWidth / extent.width
+            if max(extent.width, extent.height) > maxPreviewWidth {
+                let scale = maxPreviewWidth / max(extent.width, extent.height)
                 ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             }
             return ciContext.createCGImage(ciImage, from: ciImage.extent.integral, format: .RGBA8, colorSpace: srgbColorSpace)
@@ -861,8 +874,8 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         else if rotation == 180 { ciImage = ciImage.oriented(.down) }
         else if rotation == 270 { ciImage = ciImage.oriented(.left) }
         let extent = ciImage.extent
-        if extent.width > maxPreviewWidth {
-            let scale = maxPreviewWidth / extent.width
+        if max(extent.width, extent.height) > maxPreviewWidth {
+            let scale = maxPreviewWidth / max(extent.width, extent.height)
             ciImage = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
         return ciContext.createCGImage(ciImage, from: ciImage.extent.integral, format: .RGBA8, colorSpace: srgbColorSpace)

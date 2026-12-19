@@ -12,6 +12,7 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
     var onTouchpadPanBegan: () -> Void
     var onTouchpadPanChanged: (CGFloat, CGFloat) -> Void
     var onTouchpadPanEnded: () -> Void
+    var onInteractionCancelled: () -> Void
 
     func makeUIViewController(context: Context) -> KeyCaptureViewController {
         let vc = KeyCaptureViewController()
@@ -112,7 +113,7 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
 
         @objc private func handleTouchpadPan(_ gesture: UIPanGestureRecognizer) {
             guard let captureView = gesture.view, enabled,
-                  coordinator?.parent.enableTouchpadScrub == true,
+                  (coordinator?.parent.enableTouchpadScrub == true || isTouchpadScrubbing),
                   pressedDirection == nil else {
                 return
             }
@@ -144,7 +145,8 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
             case .ended, .cancelled, .failed:
                 if isTouchpadScrubbing {
                     isTouchpadScrubbing = false
-                    coordinator?.parent.onTouchpadPanEnded()
+                    if gesture.state == .ended { coordinator?.parent.onTouchpadPanEnded() }
+                    else { coordinator?.parent.onInteractionCancelled() }
                 }
 
             default:
@@ -153,13 +155,13 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
         }
 
         private func beginPress(forward: Bool) {
-            guard pressedDirection != forward else { return }
+            guard !isTouchpadScrubbing, pressedDirection != forward else { return }
             if pressedDirection != nil { endPress(cancelled: true) }
             pressedDirection = forward
             didTriggerLongPress = false
             longPressWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.pressedDirection == forward else { return }
+                guard let self, self.enabled, self.pressedDirection == forward else { return }
                 self.didTriggerLongPress = true
                 self.coordinator?.parent.onLongPressBegan(forward)
             }
@@ -172,7 +174,8 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
             longPressWorkItem = nil
             guard let forward = pressedDirection else { return }
             if didTriggerLongPress {
-                coordinator?.parent.onLongPressEnded()
+                if cancelled { coordinator?.parent.onInteractionCancelled() }
+                else { coordinator?.parent.onLongPressEnded() }
             } else if !cancelled {
                 coordinator?.parent.onShortPress(forward)
             }

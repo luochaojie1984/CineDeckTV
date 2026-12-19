@@ -6,20 +6,20 @@ import SubtitleKit
 /// - 支持设置面板开启时将 `virtualBottomFloor` 设为设置栏顶部高度，使字幕实时落在“设置栏上沿 + bottomInset”位置；
 /// - 支持 8 款真实中文字体、10 种配色、字号、位置、描边、底框透明度、对齐与时间轴偏移实时生效。
 public struct SubtitleOverlayView: View {
-    public let cues: [SubtitleCue]
+    public let timeline: SubtitleTimeline
     public let currentTime: TimeInterval
     public let style: SubtitleStyleConfig
     public let virtualBottomFloor: CGFloat
     public let previewFallbackText: String?
 
     public init(
-        cues: [SubtitleCue],
+        timeline: SubtitleTimeline,
         currentTime: TimeInterval,
         style: SubtitleStyleConfig,
         virtualBottomFloor: CGFloat = 0,
         previewFallbackText: String? = nil
     ) {
-        self.cues = cues
+        self.timeline = timeline
         self.currentTime = currentTime
         self.style = style
         self.virtualBottomFloor = virtualBottomFloor
@@ -27,9 +27,7 @@ public struct SubtitleOverlayView: View {
     }
 
     private var activeCueText: String? {
-        guard !cues.isEmpty else { return nil }
-        let adjusted = currentTime - style.offsetSeconds
-        return cues.first(where: { $0.start <= adjusted && adjusted < $0.end })?.text
+        timeline.text(at: currentTime - style.offsetSeconds)
     }
 
     private var displayedText: String? {
@@ -51,6 +49,7 @@ public struct SubtitleOverlayView: View {
             Spacer(minLength: 0)
             if let text = displayedText {
                 StyledLine(text: text, style: style).equatable()
+                    .lineLimit(5)
                     .multilineTextAlignment(textAlignment)
                     .minimumScaleFactor(0.62)
                     .padding(.horizontal, style.backgroundOpacity > 0.02 ? 30 : 12)
