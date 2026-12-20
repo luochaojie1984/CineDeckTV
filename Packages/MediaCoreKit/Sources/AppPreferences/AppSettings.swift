@@ -1,5 +1,6 @@
 import Foundation
 import SubtitleKit
+import PlaybackKit
 
 public struct AppSettings: Codable, Sendable, Equatable {
     public enum DecodePreference: String, Codable, Sendable, CaseIterable {
@@ -108,34 +109,27 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var lastVisitedPaths: [String: String]
 
     public enum ScrubMode: String, Codable, Sendable, CaseIterable {
-        case fine, standard, turbo
+        case fine, standard, turbo, ultra
+        public var profile: ScrubProfile {
+            switch self {
+            case .fine: return .fine
+            case .standard: return .standard
+            case .turbo: return .turbo
+            case .ultra: return .ultra
+            }
+        }
+        public var initialRate: Double { profile.initialRate }
+        public var growth: Double { profile.growth }
+        public var ceiling: Double { profile.ceiling }
         public var displayName: String {
+            let title: String
             switch self {
-            case .fine: return "精细 4x→60x"
-            case .standard: return "标准 6x→120x"
-            case .turbo: return "极速 10x→240x"
+            case .fine: title = "精细"
+            case .standard: title = "标准"
+            case .turbo: title = "极速"
+            case .ultra: title = "超高速"
             }
-        }
-        public var initialRate: Double {
-            switch self {
-            case .fine: return 4
-            case .standard: return 6
-            case .turbo: return 10
-            }
-        }
-        public var growth: Double {
-            switch self {
-            case .fine: return 2.15
-            case .standard: return 2.25
-            case .turbo: return 2.40
-            }
-        }
-        public var ceiling: Double {
-            switch self {
-            case .fine: return 60
-            case .standard: return 120
-            case .turbo: return 240
-            }
+            return "\(title)  \(Int(initialRate))× → \(Int(ceiling))×"
         }
     }
 

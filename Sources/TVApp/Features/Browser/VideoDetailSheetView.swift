@@ -197,13 +197,13 @@ public struct VideoDetailSheetView: View {
                         metaItem(icon: "star.fill", text: String(format: "%.1f", rating), tint: TVTokens.Color.amber)
                     }
                     if let studio = metadata?.studio {
-                        metaItem(icon: "building.2", text: studio)
+                        metaItem(icon: "building.2", text: "制作商 · " + studio)
                     }
                     if let publisher = metadata?.publisher, publisher != metadata?.studio {
-                        metaItem(icon: "tag.square", text: publisher)
+                        metaItem(icon: "tag.square", text: "发行商 · " + publisher)
                     }
                     if let series = metadata?.series {
-                        metaItem(icon: "books.vertical", text: series)
+                        metaItem(icon: "books.vertical", text: "系列 · " + series)
                     }
                 }
                 .font(.system(size: 19, weight: .medium))
@@ -220,7 +220,7 @@ public struct VideoDetailSheetView: View {
                 }
 
                 // 分类标签
-                let allLabels = (metadata?.genres ?? []) + (metadata?.tags ?? []).filter { !(metadata?.genres ?? []).contains($0) }
+            let allLabels = CatalogChinese.labels((metadata?.genres ?? []) + (metadata?.tags ?? []))
                 if !allLabels.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("类型与标签")

@@ -2,6 +2,7 @@ import SwiftUI
 import ImageIO
 import NetworkVFS
 import AppPreferences
+import MetadataKit
 
 @MainActor
 private final class TheaterModel: ObservableObject {
@@ -52,10 +53,11 @@ private final class TheaterModel: ObservableObject {
         if preview {
             paired = true
             let film = CinemaFilm(id: "preview", title: "夜行列车", number: "TEST-001", year: "2026", poster: "",
-                                  plot: "模拟器界面检查", actors: [], genres: ["剧情"], versions: [
+                plot: "模拟器界面检查", actors: [], genres: ["ドラマ", "Exclusive"], versions: [
                 CinemaVersion(path: "test.mkv", size: 1024, restored: false),
                 CinemaVersion(path: "test-R.mkv", size: 1024, restored: true)])
-            page = CinemaPage(host: "nas.local", share: "Movies", total: 1, items: [film], facets: ["genre":["剧情"]])
+            page = CinemaPage(host: "nas.local", share: "Movies", total: 1, items: [film],
+                              facets: ["genre": film.genres, "edition": ["Original", "Restored"]])
         } else if let saved = KeychainCredentialStore.password(accountID: Self.account) {
             guard let connected = try? CinemaService(code: saved) else {
                 message = "原配对码无效，请重新配对"
@@ -457,25 +459,27 @@ struct CinemaView: View {
         model.requestPage()
     }
     private func facet(_ key: String, _ title: String) -> some View {
-        Menu {
+        let options = model.page?.facets[key] ?? []
+        let names = CatalogChinese.menuTitles(options, for: key)
+        let selected = model.filters[key].map { names[$0] ?? CatalogChinese.display($0, for: key) } ?? title
+        return Menu {
             Button("全部" + title) { apply(key, "") }
-            let options = model.page?.facets[key] ?? []
             if options.count > 40 {
                 ForEach(Array(stride(from: 0, to: options.count, by: 24)), id: \.self) { i in
                     let last = min(i + 23, options.count - 1)
-                    Menu(String(options[i].prefix(8)) + " … " + String(options[last].prefix(8))) {
+                    Menu(String((names[options[i]] ?? options[i]).prefix(10)) + " … " + String((names[options[last]] ?? options[last]).prefix(10))) {
                         ForEach(Array(options[i...last]), id: \.self) { option in
-                            Button(option) { apply(key, option) }
+                            Button(names[option] ?? option) { apply(key, option) }
                         }
                     }
                 }
             } else {
                 ForEach(options, id: \.self) { option in
-                    Button(option) { apply(key, option) }
+                    Button(names[option] ?? option) { apply(key, option) }
                 }
             }
         } label: {
-            Text(model.filters[key] ?? title).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 146)
+            Text(selected).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: 146)
                 .font(.system(size: 22, weight: .medium))
         }
     }
@@ -582,7 +586,7 @@ private struct CinemaTile: View {
                     Text(film.caption).font(.system(size: 32, weight: .bold))
                         .lineLimit(2).truncationMode(.middle)
                     if !film.actors.isEmpty || !film.genres.isEmpty {
-                        Text((Array(film.actors.prefix(2)) + Array(film.genres.prefix(2))).joined(separator: "  ·  "))
+                        Text((Array(film.actors.prefix(2)) + Array(CatalogChinese.labels(film.genres).prefix(2))).joined(separator: "  ·  "))
                             .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(TVTokens.Color.accent).lineLimit(1)
                     }
@@ -628,7 +632,7 @@ private struct CinemaDetails: View {
                     Text([film.number,film.year].filter { !$0.isEmpty }.joined(separator: "   /   "))
                         .foregroundStyle(TVTokens.Color.accent)
                     Text(film.caption).font(TVTokens.Typography.pageTitle).lineLimit(2)
-                    Text((film.actors + film.genres).joined(separator: "    ")).lineLimit(3)
+                    Text((film.actors + CatalogChinese.labels(film.genres)).joined(separator: "    ")).lineLimit(3)
                         .font(TVTokens.Typography.secondary)
                     if !film.plot.isEmpty { Text(film.plot).lineLimit(4).font(.system(size: 24)) }
                     ForEach(film.versions) { v in

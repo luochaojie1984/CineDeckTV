@@ -25,8 +25,12 @@ struct AppPreferencesTests {
     @Test("快进曲线封顶符合文档")
     func scrubCeiling() {
         #expect(AppSettings.ScrubMode.fine.ceiling == 60)
-        #expect(AppSettings.ScrubMode.standard.ceiling == 120)
-        #expect(AppSettings.ScrubMode.turbo.ceiling == 240)
+        #expect(AppSettings.ScrubMode.standard.ceiling == 240)
+        #expect(AppSettings.ScrubMode.turbo.ceiling == 480)
+        #expect(AppSettings.ScrubMode.ultra.ceiling == 960)
+        #expect(AppSettings.ScrubMode.allCases.map(\.initialRate) == [6, 15, 30, 60])
+        #expect(AppSettings.ScrubMode(rawValue: "turbo") == .turbo)
+        #expect(AppSettings().scrubMode == .standard)
     }
 
     @Test("移植 AuraTV 快进/记忆续播/胶囊色配置默认与编解码一致")

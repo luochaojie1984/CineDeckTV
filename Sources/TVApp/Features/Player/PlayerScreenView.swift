@@ -175,7 +175,7 @@ public struct PlayerScreenView: View {
             } else if !previewOpenHUD && shouldShowSubtitleOverlayLayer {
                 SubtitleOverlayView(
                     timeline: shouldRenderCustomSubtitleOverlay ? overlayCues : SubtitleTimeline(),
-                    currentTime: scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime,
+                    currentTime: scrub.isScrubbing ? (scrub.previewTime ?? scrub.synchronizedDisplayTime) : coordinator.currentTime,
                     style: subtitleStyle,
                     virtualBottomFloor: subtitleVirtualBottomFloor,
                     previewFallbackText: activeDrawer == .subtitles
@@ -1202,6 +1202,7 @@ public struct PlayerScreenView: View {
                 scrubEngine.resetTracking()
                 return .nan
             }
+            scrub.observeSourceRate(scrubEngine.sourceBytesPerSecond)
             switch outcome {
             case .frame(let preview):
                 scrubFramePresenter.present(preview)
@@ -1295,7 +1296,7 @@ public struct PlayerScreenView: View {
             direction: forward ? .forward : .backward,
             currentTime: coordinator.currentTime,
             duration: dur,
-            profile: mapProfile(env.settings.scrubMode),
+            profile: env.settings.scrubMode.profile,
             onPreviewFrame: { target in
                 await previewScrubFrame(at: target)
             }
@@ -1529,6 +1530,11 @@ public struct PlayerScreenView: View {
                     Text("\(scrub.previewFPS) 帧/秒 · \(scrub.previewLatencyMS) ms")
                         .font(.system(size: 17, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white)
+                }
+                if !isFastPlaying, let pts = scrub.previewTime, abs(pts - displayTime) > 0.5 {
+                    Text("画面 " + formatTime(pts))
+                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .foregroundStyle(TVTokens.Color.secondaryText)
                 }
                 Text(deltaText)
                     .font(.system(size: 19, weight: .semibold, design: .monospaced))
@@ -1875,14 +1881,6 @@ public struct PlayerScreenView: View {
         case .aspectFit: return .aspectFit
         case .aspectFill: return .aspectFill
         case .fill: return .fill
-        }
-    }
-
-    private func mapProfile(_ mode: AppSettings.ScrubMode) -> ScrubProfile {
-        switch mode {
-        case .fine: return .fine
-        case .standard: return .standard
-        case .turbo: return .turbo
         }
     }
 

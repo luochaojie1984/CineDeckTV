@@ -9,15 +9,16 @@ struct ScrubMathTests {
         let math = ScrubMath(profile: .standard, duration: 7200)
         #expect(math.rate(after: 0.1) == 0)
         let early = math.rate(after: 0.68)
-        #expect(early > 6)
-        #expect(math.rate(after: 60) == 120)
+        #expect(early > 15)
+        #expect(math.rate(after: 60) == 240)
     }
 
-    @Test("三档封顶分别为 60 / 120 / 240")
+    @Test("Four rate limits")
     func ceilings() {
         #expect(ScrubMath(profile: .fine, duration: 7200).rate(after: 600) == 60)
-        #expect(ScrubMath(profile: .standard, duration: 7200).rate(after: 600) == 120)
-        #expect(ScrubMath(profile: .turbo, duration: 7200).rate(after: 600) == 240)
+        #expect(ScrubMath(profile: .standard, duration: 7200).rate(after: 600) == 240)
+        #expect(ScrubMath(profile: .turbo, duration: 7200).rate(after: 600) == 480)
+        #expect(ScrubMath(profile: .ultra, duration: 7200).rate(after: 600) == 960)
     }
 
     @Test("快进单调递增，绝不回退 PTS")

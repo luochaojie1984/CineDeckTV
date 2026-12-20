@@ -133,10 +133,10 @@ public struct AppSettingsView: View {
                 }
             }
 
-            settingCard(title: "快进变速曲线（实时画面同步）", subtitle: "长按方向键时的非线性倍速曲线，预览直接取自原片") {
+            settingCard(title: "长按快进与快退", subtitle: "实时出画模式下，长按加速，松手按目标时间定位；预览直接读取原片。") {
                 gridChoices(
                     items: AppSettings.ScrubMode.allCases.map { ($0, $0.displayName) },
-                    columns: 3,
+                    columns: 2,
                     selected: env.settings.scrubMode,
                     tint: TVTokens.Color.amber
                 ) { value in
@@ -299,7 +299,7 @@ public struct AppSettingsView: View {
             HStack {
                 Spacer()
                 HStack(spacing: 16) {
-                    Text(">>> 16x")
+                    Text("目标  \(Int(env.settings.scrubMode.ceiling))×")
                         .font(.system(size: 24, weight: .heavy, design: .monospaced))
                         .foregroundStyle(barColor)
                     Text("+02:18")
