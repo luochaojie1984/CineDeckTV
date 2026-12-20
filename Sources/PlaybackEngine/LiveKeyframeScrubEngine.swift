@@ -332,7 +332,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         }
     }
 
-    public func prepare(url: URL, directReader: (any SynchronousRandomAccessReader)? = nil) async {
+    public func prepare(url: URL, directReader: (any SynchronousRandomAccessReader)? = nil, directOnly: Bool = false) async {
         let alreadyPrepared: Bool = await withCheckedContinuation { cont in
             workQueue.async { [self] in
                 cont.resume(returning: !isClosed && preparedURL == url && formatContext != nil && decoder != nil)
@@ -369,7 +369,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
             }
         }
 
-        if openedCtx == nil {
+        if openedCtx == nil && !directOnly {
             openedCtx = try? await FormatContext(url: url, options: opts)
         }
 
@@ -937,6 +937,103 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
             return saved
         }
         box?.generator.cancelAllCGImageGeneration()
+    }
+}
+#endif
+
+// A detail view owns its reader and decoder. Never touch the playback session or cache previews on disk.
+struct CinemaStreamInfo: Sendable {
+    let seconds: Double
+    let kbps: Double
+    let codec: String
+    let audio: String
+    let dimensions: String
+    let fps: Double
+    let videoKbps: Double
+}
+
+#if canImport(KSPlayer) && !targetEnvironment(simulator)
+private final class DetailReader: SynchronousRandomAccessReader, @unchecked Sendable {
+    let source: any SynchronousRandomAccessReader
+    var totalSize: Int64 { source.totalSize }
+    private let deadline = ProcessInfo.processInfo.systemUptime + 12
+    private let budget = OSAllocatedUnfairLock(initialState: 32 * 1024 * 1024)
+    init(_ reader: any SynchronousRandomAccessReader) { source = reader }
+    func readSync(offset: Int64, length: Int) throws -> Data {
+        let allowed = budget.withLock { bytes -> Bool in
+            guard length > 0, bytes >= length, ProcessInfo.processInfo.systemUptime < deadline else { return false }
+            bytes -= length
+            return true
+        }
+        guard allowed else { throw CancellationError() }
+        return try source.readSync(offset: offset, length: length)
+    }
+    func cancel() { budget.withLock { $0 = 0 } }
+    func closeSync() { source.closeSync() }
+}
+
+extension LiveKeyframeScrubEngine {
+    private func streamInfo() async -> CinemaStreamInfo? {
+        await withCheckedContinuation { continuation in
+            workQueue.async { [self] in
+                guard let ctx = formatContext, let video = videoTrack else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                var dimensions = ""
+                #if canImport(Libavcodec)
+                let w = video.codecpar.pointee.width
+                let h = video.codecpar.pointee.height
+                if w > 0 && h > 0 { dimensions = "\(w) × \(h)" }
+                #endif
+                let audio = ctx.assetTracks.first { $0.mediaType == .audio }?.codecName ?? ""
+                let seconds = ctx.duration.isFinite && ctx.duration > 0 && ctx.duration < 31_536_000 ? ctx.duration : 0
+                continuation.resume(returning: CinemaStreamInfo(
+                    seconds: seconds, kbps: Double(ctx.bitrate) / 1000,
+                    codec: video.codecName.uppercased(), audio: audio.uppercased(), dimensions: dimensions,
+                    fps: Double(video.nominalFrameRate), videoKbps: Double(video.bitRate) / 1000))
+            }
+        }
+    }
+
+    static func inspectCinema(_ reader: any SynchronousRandomAccessReader,
+                              update: @escaping @MainActor @Sendable (CinemaStreamInfo, CGImage?) -> Void) async {
+        let limited = DetailReader(reader)
+        let engine = LiveKeyframeScrubEngine()
+        await withTaskCancellationHandler {
+            // Direct AVIO only. The identifier is never opened as a URL.
+            await engine.prepare(url: URL(fileURLWithPath: "/"), directReader: limited, directOnly: true)
+            if !Task.isCancelled, let info = await engine.streamInfo() {
+                await update(info, nil)
+                let positions = info.seconds > 0 ? [0.13, 0.44, 0.72].map { info.seconds * $0 } : [2.0, 12.0, 30.0]
+                let ci = CIContext(options: [.cacheIntermediates: false])
+                var last = -1.0
+                for target in positions {
+                    guard !Task.isCancelled else { break }
+                    let result = await engine.decodePreviewFrame(at: target, requestedSpeed: 32, backward: false)
+                    guard case .frame(let frame) = result, !Task.isCancelled, frame.actualTime > last else { continue }
+                    last = frame.actualTime
+                    var image: CIImage
+                    switch frame.content {
+                    case .cgImage(let cg): image = CIImage(cgImage: cg)
+                    case .pixelBuffer(let wrapped, let rotation):
+                        image = CIImage(cvPixelBuffer: wrapped.buffer)
+                        if rotation != 0 { image = image.transformed(by: CGAffineTransform(rotationAngle: -CGFloat(rotation) * .pi / 180)) }
+                    }
+                    let side = max(image.extent.width, image.extent.height)
+                    guard side.isFinite && side > 0 else { continue }
+                    let scale = min(1, 960 / side)
+                    image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                    if let cg = ci.createCGImage(image, from: image.extent.integral) {
+                        await update(info, cg)
+                    }
+                }
+            }
+            await engine.close()
+        } onCancel: {
+            limited.cancel()
+            engine.cancelPending()
+        }
     }
 }
 #endif

@@ -53,9 +53,9 @@ private final class TheaterModel: ObservableObject {
         if preview {
             paired = true
             let film = CinemaFilm(id: "preview", title: "夜行列车", number: "TEST-001", year: "2026", poster: "",
-                plot: "模拟器界面检查", actors: [], genres: ["サンプル動画", "コラボ作品"], versions: [
-                CinemaVersion(path: "test.mkv", size: 1024, restored: false),
-                CinemaVersion(path: "test-R.mkv", size: 1024, restored: true)])
+                plot: "一列夜行列车驶向北方，旅客在终点站前收到一封迟到多年的信。", actors: ["林遥", "陈川"], genres: ["サンプル動画", "コラボ作品"], versions: [
+                CinemaVersion(path: "test.mkv", size: 8_900_000_000, restored: false),
+                CinemaVersion(path: "test-R.mkv", size: 11_400_000_000, restored: true)])
             page = CinemaPage(host: "nas.local", share: "Movies", total: 1, items: [film],
                               facets: ["genre": film.genres, "edition": ["Original", "Restored"]])
         } else if let saved = KeychainCredentialStore.password(accountID: Self.account) {
@@ -285,6 +285,11 @@ struct CinemaView: View {
         .padding(.horizontal, 88).padding(.vertical, 16)
         .onAppear {
             if env.previewScenario != .home { model.start(preview: preview) }
+            #if targetEnvironment(simulator)
+            if preview, ProcessInfo.processInfo.environment["CINEDECK_DETAIL_PREVIEW"] == "1" {
+                selected = model.page?.items.first
+            }
+            #endif
         }
         .defaultFocus($entryFocus, entryTarget, priority: .userInitiated)
         .task(id: requestHeaderFocus) {
@@ -308,7 +313,7 @@ struct CinemaView: View {
                 play(choice)
             } else { focused = lastFilm }
         }) { film in
-            CinemaDetails(film: film) { file in queued = file; selected = nil }
+            CinemaDetails(film: film, page: model.page) { file in queued = file; selected = nil }
         }
         .onChange(of: env.playerClosed) { _, _ in
             if let lastFilm { focused = lastFilm }
@@ -621,38 +626,242 @@ private struct CinemaTile: View {
 
 private struct CinemaDetails: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var env: AppEnvironment
     let film: CinemaFilm
+    let page: CinemaPage?
     let onPlay: (CinemaVersion) -> Void
     @FocusState private var current: String?
+    @State private var chosen: String?
+    @State private var info: CinemaStreamInfo?
+    @State private var frames: [CGImage] = []
+    @State private var loading = false
+    @State private var token = UUID()
+    @State private var expanded = false
+    @State private var slide: Int?
+    private let gold = TVTokens.Color.accent
+    private let muted = TVTokens.Color.secondaryText
+    private var version: CinemaVersion? {
+        film.versions.first { $0.path == chosen } ?? film.versions.first
+    }
+    private var duration: String {
+        guard let t = info?.seconds, t > 0 else { return "" }
+        let n = Int(t)
+        return String(format: "%d:%02d:%02d", n/3600, (n/60)%60, n%60)
+    }
+    private var rate: String {
+        guard let info, let version else { return loading ? "读取中" : "暂无" }
+        if version.size > 0 && info.seconds > 0 {
+            return String(format: "%.2f Mbps", Double(version.size) * 8 / info.seconds / 1_000_000)
+        }
+        if info.kbps > 0 { return String(format: "%.2f Mbps", info.kbps / 1000) }
+        return "暂无"
+    }
+    private func size(_ file: CinemaVersion) -> String {
+        file.size > 0 ? ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file) : "未知大小"
+    }
+    private func format(_ file: CinemaVersion) -> String {
+        let ext = (file.path as NSString).pathExtension.uppercased()
+        return ext.isEmpty ? "未知格式" : ext
+    }
+    private var poster: URL? {
+        guard let url = URL(string: film.poster), url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }
     var body: some View {
         ZStack {
-            CinemaAmbientBackdrop()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    Text([film.number,film.year].filter { !$0.isEmpty }.joined(separator: "   /   "))
-                        .foregroundStyle(TVTokens.Color.accent)
-                    Text(film.caption).font(TVTokens.Typography.pageTitle).lineLimit(2)
-                    Text((film.actors + CatalogChinese.labels(film.genres)).joined(separator: "    ")).lineLimit(3)
-                        .font(TVTokens.Typography.secondary)
-                    if !film.plot.isEmpty { Text(film.plot).lineLimit(4).font(.system(size: 24)) }
-                    ForEach(film.versions) { v in
-                        Button { onPlay(v) } label: {
-                            HStack {
-                                Image(systemName: "play.fill")
-                            Text(v.restored ? "去码版 R" : "播放原版").font(TVTokens.Typography.button)
-                            Text(v.path).lineLimit(1).truncationMode(.middle).font(.system(size: 19)).layoutPriority(-1)
-                                Spacer()
-                                if v.size > 0 { Text(ByteCountFormatter.string(fromByteCount: v.size, countStyle: .file)) }
-                            }.padding(26)
-                        }
-                        .buttonStyle(TVCardButtonStyle(focusedScale: 1.01))
-                        .focused($current, equals: v.path)
-                        .accessibilityIdentifier("cinema.play")
-                    }
-                    Button("返回") { dismiss() }.buttonStyle(PremiereStyle())
-                }.padding(.horizontal, 132).padding(.vertical, 110)
+            Color(red: 0.055, green: 0.031, blue: 0.078).ignoresSafeArea()
+            if let image = frames.first {
+                GeometryReader { geo in
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height).clipped().opacity(0.24)
+                }.ignoresSafeArea()
             }
-        }.defaultFocus($current, film.versions.first?.path)
-            .onExitCommand { dismiss() }
+            LinearGradient(colors: [.black.opacity(0.02), Color(red: 0.055, green: 0.031, blue: 0.078).opacity(0.98)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+            HStack(alignment: .top, spacing: 60) {
+                cover
+                VStack(alignment: .leading, spacing: 21) {
+                    heading
+                    versionButtons
+                    technical
+                    stills
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: 1620).padding(.horizontal, 52)
+            .foregroundStyle(TVTokens.Color.ivory)
+        }
+        .defaultFocus($current, film.versions.first?.path)
+        .onChange(of: current) { _, value in
+            if film.versions.contains(where: { $0.path == value }), chosen != value {
+                if version?.path != value { token = UUID(); info = nil; frames = [] }
+                chosen = value
+            }
+        }
+        .task(id: version?.path) { await inspect() }
+        .onExitCommand { dismiss() }
+        .fullScreenCover(isPresented: $expanded) { fullText }
+        .fullScreenCover(isPresented: Binding(get: { slide != nil }, set: { if !$0 { slide = nil } })) {
+            gallery
+        }
+    }
+    private var cover: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 20).fill(.white.opacity(0.045))
+                if let poster {
+                    CinemaPoster(url: poster, fallback: film.number)
+                } else if let image = frames.first {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                } else {
+                    VStack(spacing: 20) {
+                        Image(systemName: "film").font(.system(size: 44))
+                        Text("暂无封面").font(.system(size: 24))
+                    }.foregroundStyle(muted)
+                }
+            }
+            .frame(width: 374, height: 520)
+            .clipShape(RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.14)))
+            Text("私人影院    /    影片资料").font(.system(size: 21, weight: .medium)).foregroundStyle(gold)
+            if let v = version {
+                Text((v.path as NSString).lastPathComponent).lineLimit(2).truncationMode(.middle)
+                    .font(.system(size: 19)).foregroundStyle(muted)
+            }
+        }.frame(width: 374)
+    }
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            Text([film.number, film.year, duration].filter { !$0.isEmpty }.joined(separator: "    /    "))
+                .font(.system(size: 24, weight: .semibold)).monospacedDigit().foregroundStyle(gold).lineLimit(1)
+            Text(film.caption).font(.system(size: 48, weight: .bold)).minimumScaleFactor(0.73).lineLimit(2)
+            Text(CatalogChinese.labels(film.genres).joined(separator: "   ·   "))
+                .font(.system(size: 23, weight: .medium)).lineLimit(1).foregroundStyle(gold)
+            Text("主演    " + (film.actors.isEmpty ? "暂无资料" : film.actors.joined(separator: "   /   ")))
+                .font(.system(size: 24, weight: .medium)).lineLimit(1)
+            Text(film.plot.isEmpty ? "暂无剧情简介" : film.plot)
+                .font(.system(size: 23)).lineSpacing(5).lineLimit(3).foregroundStyle(muted)
+                .frame(maxWidth: .infinity, minHeight: 86, alignment: .topLeading)
+        }.multilineTextAlignment(.leading)
+    }
+    private var versionButtons: some View {
+        HStack(spacing: 22) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 19) {
+                    ForEach(Array(film.versions.enumerated()), id: \.element.path) { index, file in
+                        Button { onPlay(file) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "play.fill")
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(file.restored ? "播放去码版 R" : "播放原版").font(.system(size: 24, weight: .bold))
+                                    Text("\(format(file))    \(size(file))").font(.system(size: 18)).lineLimit(1)
+                                }
+                            }.padding(.horizontal, 24).frame(height: 82)
+                        }
+                        .buttonStyle(TVCardButtonStyle(cornerRadius: 15, focusedScale: 1.035))
+                        .focused($current, equals: file.path)
+                        .accessibilityIdentifier(index == 0 ? "cinema.play" : "cinema.version.\(index)")
+                        .onPlayPauseCommand { onPlay(file) }
+                    }
+                }.padding(.horizontal, 8).padding(.vertical, 9)
+            }.frame(height: 102)
+            Button("完整资料") { expanded = true }.buttonStyle(PremiereStyle())
+                .accessibilityIdentifier("cinema.more")
+            Button("返回") { dismiss() }.buttonStyle(PremiereStyle())
+        }.focusSection()
+    }
+    private func stat(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(name).font(.system(size: 18)).foregroundStyle(muted)
+            Text(value.isEmpty ? "—" : value).font(.system(size: 23, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.68).monospacedDigit()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var technical: some View {
+        HStack(spacing: 12) {
+            stat("文件大小", version.map { size($0) } ?? "")
+            stat("封装格式", version.map { format($0) } ?? "")
+            stat("视频编码", info?.codec ?? "")
+            stat("分辨率", info?.dimensions ?? "")
+            stat("平均总码率", rate)
+            stat("音频编码", info?.audio ?? "")
+        }.padding(21).background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 18))
+    }
+    private var stills: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("原片预览").font(.system(size: 22, weight: .semibold))
+            HStack(spacing: 22) {
+                if frames.isEmpty {
+                    Text(loading ? "正在读取当前版本的画面…" : "暂无预览画面")
+                        .font(.system(size: 21)).foregroundStyle(muted)
+                }
+                ForEach(frames.indices, id: \.self) { i in
+                    Button { slide = i } label: {
+                        Image(decorative: frames[i], scale: 1).resizable().scaledToFit()
+                            .frame(width: 268, height: 151).clipShape(RoundedRectangle(cornerRadius: 13))
+                    }.buttonStyle(TVCardButtonStyle(cornerRadius: 13, focusedScale: 1.045))
+                    .accessibilityLabel("查看预览图 \(i + 1)")
+                }
+            }.frame(height: 156, alignment: .topLeading)
+        }
+    }
+    private var gallery: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let slide, frames.indices.contains(slide) {
+                Image(decorative: frames[slide], scale: 1).resizable().scaledToFit()
+            }
+            VStack {
+                Spacer()
+                Button("关闭预览  \((slide ?? 0) + 1) / \(frames.count)") { slide = nil }
+                    .buttonStyle(PremiereStyle())
+                    .onMoveCommand { direction in
+                        guard let i = slide, !frames.isEmpty else { return }
+                        if direction == .right { slide = (i + 1) % frames.count }
+                        if direction == .left { slide = (i + frames.count - 1) % frames.count }
+                    }
+            }
+        }.onExitCommand { slide = nil }
+    }
+    private var fullText: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                Button("返回影片") { expanded = false }.buttonStyle(PremiereStyle())
+                Text(film.caption).font(TVTokens.Typography.pageTitle)
+                Text("演员    " + (film.actors.isEmpty ? "暂无资料" : film.actors.joined(separator: "、")))
+                Text("类型    " + CatalogChinese.labels(film.genres).joined(separator: "  ·  ")).foregroundStyle(gold)
+                if let info {
+                    HStack {
+                        if info.fps > 0 && info.fps.isFinite { stat("帧率", String(format: "%.2f fps", info.fps)) }
+                        if info.videoKbps > 0 { stat("视频码率", String(format: "%.2f Mbps", info.videoKbps / 1000)) }
+                        stat("平均总码率", rate)
+                        stat("片长", duration)
+                    }
+                }
+                Text(film.plot.isEmpty ? "暂无剧情简介" : film.plot).lineSpacing(10)
+                    .fixedSize(horizontal: false, vertical: true).focusable()
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(80)
+        }.onExitCommand { expanded = false }
+    }
+    private func inspect() async {
+        let id = UUID()
+        token = id
+        frames = []; info = nil; loading = false
+        #if canImport(KSPlayer) && !targetEnvironment(simulator)
+        guard let file = version, let (src, entry) = page?.resolve(file, sources: env.sources) else { return }
+        loading = true
+        defer { if token == id { loading = false } }
+        do {
+            try await Task.sleep(nanoseconds: 420_000_000)
+            let provider = try await env.provider(for: src)
+            try Task.checkCancellation()
+            guard let reader = try await provider.openSynchronousScrubReader(path: entry.path) else { return }
+            if Task.isCancelled { reader.closeSync(); return }
+            await LiveKeyframeScrubEngine.inspectCinema(reader) { details, frame in
+                guard token == id, !Task.isCancelled else { return }
+                info = details
+                if let frame { frames.append(frame) }
+            }
+        } catch { return }
+        #endif
     }
 }

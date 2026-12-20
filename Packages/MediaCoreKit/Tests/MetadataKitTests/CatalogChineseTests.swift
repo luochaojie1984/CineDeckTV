@@ -3,6 +3,17 @@ import Testing
 
 @Suite("Chinese catalog display only")
 struct CatalogChineseTests {
+    @Test func unseenGenresAndProductiveLabels() {
+        #expect(CatalogChinese.label("サイバーパンク") == "赛博朋克")
+        #expect(CatalogChinese.label("温泉特集") == "温泉专题")
+        #expect(CatalogChinese.label("ＳＦ・サバイバル") == "科幻 · 生存")
+        #expect(CatalogChinese.label("９時間以上") == "9 小时以上")
+        #expect(CatalogChinese.label("時代劇＆ミステリー") == "古装剧 · 悬疑")
+        #expect(CatalogChinese.label("映画／新しい作品名") == "映画／新しい作品名")
+        #expect(CatalogChinese.label("HDR10+") == "HDR10+")
+        #expect(CatalogChinese.display("女主人", for: "actor") == "女主人")
+    }
+
     @Test func englishJapaneseAndFallback() {
         #expect(CatalogChinese.labels(["ドラマ", "Drama", "剧情", "sci-fi", "ＳＦ", "総集編", "独占配信"]) == ["剧情", "科幻", "合集", "独家发行"])
         #expect(CatalogChinese.label("  High   Definition ") == "高清")
