@@ -240,7 +240,12 @@ struct CinemaView: View {
     @State private var queued: CinemaVersion?
     @State private var lastFilm: String?
     @FocusState private var focused: String?
-    @FocusState private var homeFocus: Bool
+    private enum EntryFocus: Hashable { case home, code, connect }
+    @FocusState private var entryFocus: EntryFocus?
+    private var entryTarget: EntryFocus? {
+        if !model.paired { return .code }
+        return requestHeaderFocus ? .home : nil
+    }
     @State private var confirmForget = false
     private var preview: Bool { env.previewScenario == .cinema }
 
@@ -257,7 +262,7 @@ struct CinemaView: View {
                 Button(action: onHome) { Label("极简模式", systemImage: "house") }
                     .buttonStyle(PremiereStyle())
                     .accessibilityIdentifier("cinema.home")
-                    .focused($homeFocus)
+                    .focused($entryFocus, equals: .home)
                 if model.paired {
                     Button { model.requestPage(model.offset) } label: { Label("刷新", systemImage: "arrow.clockwise") }
                         .accessibilityIdentifier("cinema.refresh")
@@ -279,15 +284,17 @@ struct CinemaView: View {
         .onAppear {
             if env.previewScenario != .home { model.start(preview: preview) }
         }
-        .defaultFocus($homeFocus, !model.paired || requestHeaderFocus, priority: .userInitiated)
+        .defaultFocus($entryFocus, entryTarget, priority: .userInitiated)
         .task(id: requestHeaderFocus) {
             // The TabView selects the item before it installs the destination's
             // focus environment. Hand off after the transition, once per shortcut.
             guard requestHeaderFocus else { return }
             do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
             guard !Task.isCancelled, requestHeaderFocus, selected == nil, focused == nil else { return }
+            let target = entryTarget
             requestHeaderFocus = false
-            homeFocus = true
+            // The delayed shortcut must not pull the remote back out of the form.
+            if entryFocus == nil || entryFocus == .home { entryFocus = target }
         }
         .onChange(of: model.filters) { _, filters in search = filters["q"] ?? "" }
         .task(id: model.paired) { if !preview { await model.monitor() } }
@@ -319,22 +326,39 @@ struct CinemaView: View {
         VStack(alignment: .leading, spacing: 28) {
             Label("连接私人影院", systemImage: "lock.shield").font(.system(size: 34, weight: .medium))
                 .accessibilityIdentifier("cinema.pair")
-            Text("在同一局域网内，粘贴服务器配对码。原片仍从你已添加的 SMB 文件源直接播放。")
+            Text("按遥控器中键，粘贴 影院服务的完整配对码。输入后按下，选择「连接影院」。")
                 .font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.secondaryText)
             SecureField("服务器配对码", text: $code)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("cinema.pair.code")
+                .focused($entryFocus, equals: .code)
+                .frame(maxWidth: .infinity, minHeight: 66)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 15)
+                        .stroke(TVTokens.Color.accent.opacity(entryFocus == .code ? 1 : 0), lineWidth: 3)
+                        .allowsHitTesting(false)
+                }
+                .onSubmit { entryFocus = .connect }
             HStack(spacing: 22) {
                 Button(model.loading ? "连接中" : "连接影院") {
+                    if code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        entryFocus = .code
+                    }
                     Task { await model.pair(code); if model.paired { code = "" } }
                 }
                 .buttonStyle(PremiereStyle()).disabled(model.loading)
                 .accessibilityIdentifier("cinema.connect")
+                .focused($entryFocus, equals: .connect)
             }
-            Text(model.message.isEmpty ? "还没有配对码？按返回即可回到极简模式。" : model.message)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
+            Text(model.message.isEmpty ? "需要的是私人影院长码，不是 Apple 验证码。按返回可回到极简模式。" : model.message)
                 .font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.accent)
                 .lineLimit(2).accessibilityIdentifier("cinema.pair.message")
         }.padding(52).tvGlassSurface(cornerRadius: 30)
             .frame(maxWidth: 1150, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .focusSection()
     }
 
     @ViewBuilder private var library: some View {
