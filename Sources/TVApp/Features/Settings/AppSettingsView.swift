@@ -366,6 +366,7 @@ public struct AppSettingsView: View {
                     }
                     .buttonStyle(TVPlayerOptionButtonStyle(isSelected: isSelected,
                                                       accentTint: tint, cornerRadius: 48))
+                    .accessibilityIdentifier("settings.choice")
                 }
             }
         }

@@ -46,6 +46,11 @@ final class RemoteTests: XCTestCase {
         ] {
             let app = open(scenario)
             check(app, target)
+            if scenario == "home" {
+                check(app, "home.recent")
+                check(app, "home.folderDetails")
+            }
+            if scenario == "settings" { check(app, "settings.choice") }
             app.terminate()
         }
     }
