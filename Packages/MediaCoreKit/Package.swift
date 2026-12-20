@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "NetworkVFS"),
         .target(name: "LocalStreamProxy", dependencies: ["NetworkVFS"]),
         .target(name: "SubtitleKit"),
-        .target(name: "AppPreferences", dependencies: ["NetworkVFS", "SubtitleKit", "PlaybackKit"]),
+        .target(name: "AppPreferences", dependencies: ["NetworkVFS", "SubtitleKit"]),
         .target(name: "PlaybackKit"),
         .target(name: "MetadataKit", dependencies: ["NetworkVFS"]),
         .testTarget(name: "NetworkVFSTests", dependencies: ["NetworkVFS"]),

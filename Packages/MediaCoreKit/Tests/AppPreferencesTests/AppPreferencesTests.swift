@@ -4,6 +4,21 @@ import Foundation
 
 @Suite("AppPreferences")
 struct AppPreferencesTests {
+    @Test func classicRateMigration() throws {
+        #expect(AppSettings().scrubMode == .turbo)
+        for mode in ["ultra", "turbo", "standard", "fine"] {
+            let json = Data("{\"scrubMode\":\"\(mode)\",\"cacheMegabytes\":128,\"playbackRate\":1.5}".utf8)
+            var decoded = try JSONDecoder().decode(AppSettings.self, from: json)
+            #expect(decoded.scrubMode == (mode == "fine" ? AppSettings.ScrubMode.fine : .turbo))
+            #expect(decoded.cacheMegabytes == 128)
+            #expect(decoded.playbackRate == 1.5)
+            decoded.scrubMode = .standard
+            let data = try JSONEncoder().encode(decoded)
+            let restored = try JSONDecoder().decode(AppSettings.self, from: data)
+            #expect(restored.scrubMode == .standard)
+        }
+    }
+
     @Test("默认设置在缓存硬上限内")
     func cacheWithinLimit() {
         let settings = AppSettings()
@@ -25,12 +40,8 @@ struct AppPreferencesTests {
     @Test("快进曲线封顶符合文档")
     func scrubCeiling() {
         #expect(AppSettings.ScrubMode.fine.ceiling == 60)
-        #expect(AppSettings.ScrubMode.standard.ceiling == 240)
-        #expect(AppSettings.ScrubMode.turbo.ceiling == 480)
-        #expect(AppSettings.ScrubMode.ultra.ceiling == 960)
-        #expect(AppSettings.ScrubMode.allCases.map(\.initialRate) == [6, 15, 30, 60])
-        #expect(AppSettings.ScrubMode(rawValue: "turbo") == .turbo)
-        #expect(AppSettings().scrubMode == .standard)
+        #expect(AppSettings.ScrubMode.standard.ceiling == 120)
+        #expect(AppSettings.ScrubMode.turbo.ceiling == 240)
     }
 
     @Test("移植 AuraTV 快进/记忆续播/胶囊色配置默认与编解码一致")

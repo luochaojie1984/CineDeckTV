@@ -1,6 +1,5 @@
 import Foundation
 import SubtitleKit
-import PlaybackKit
 
 public struct AppSettings: Codable, Sendable, Equatable {
     public enum DecodePreference: String, Codable, Sendable, CaseIterable {
@@ -43,6 +42,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var scalingPreference: ScalingPreference
     public var playbackRate: Double
     public var scrubMode: ScrubMode
+    // Before this schema, "standard" in 0.9.8 meant 240x, not the classic 120x.
+    private var classicScrubVersion: Int = 1
     public var cacheMegabytes: Int
     public var autoPlayNextEpisode: Bool
     public var preferSimplifiedChineseSubtitle: Bool
@@ -109,27 +110,34 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var lastVisitedPaths: [String: String]
 
     public enum ScrubMode: String, Codable, Sendable, CaseIterable {
-        case fine, standard, turbo, ultra
-        public var profile: ScrubProfile {
+        case fine, standard, turbo
+        public var displayName: String {
             switch self {
-            case .fine: return .fine
-            case .standard: return .standard
-            case .turbo: return .turbo
-            case .ultra: return .ultra
+            case .fine: return "精细 4x→60x"
+            case .standard: return "标准 6x→120x"
+            case .turbo: return "极速 10x→240x"
             }
         }
-        public var initialRate: Double { profile.initialRate }
-        public var growth: Double { profile.growth }
-        public var ceiling: Double { profile.ceiling }
-        public var displayName: String {
-            let title: String
+        public var initialRate: Double {
             switch self {
-            case .fine: title = "精细"
-            case .standard: title = "标准"
-            case .turbo: title = "极速"
-            case .ultra: title = "超高速"
+            case .fine: return 4
+            case .standard: return 6
+            case .turbo: return 10
             }
-            return "\(title)  \(Int(initialRate))× → \(Int(ceiling))×"
+        }
+        public var growth: Double {
+            switch self {
+            case .fine: return 2.15
+            case .standard: return 2.25
+            case .turbo: return 2.40
+            }
+        }
+        public var ceiling: Double {
+            switch self {
+            case .fine: return 60
+            case .standard: return 120
+            case .turbo: return 240
+            }
         }
     }
 
@@ -138,7 +146,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         enginePreference: EnginePreference = .automatic,
         scalingPreference: ScalingPreference = .aspectFit,
         playbackRate: Double = 1.0,
-        scrubMode: ScrubMode = .standard,
+        scrubMode: ScrubMode = .turbo,
         cacheMegabytes: Int = 96,
         autoPlayNextEpisode: Bool = true,
         preferSimplifiedChineseSubtitle: Bool = true,
@@ -183,7 +191,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
         enginePreference = try c.decodeIfPresent(EnginePreference.self, forKey: .enginePreference) ?? .automatic
         scalingPreference = try c.decodeIfPresent(ScalingPreference.self, forKey: .scalingPreference) ?? .aspectFit
         playbackRate = try c.decodeIfPresent(Double.self, forKey: .playbackRate) ?? 1.0
-        scrubMode = try c.decodeIfPresent(ScrubMode.self, forKey: .scrubMode) ?? .standard
+        let savedMode = try c.decodeIfPresent(String.self, forKey: .scrubMode)
+        let classicVersion = try c.decodeIfPresent(Int.self, forKey: .classicScrubVersion) ?? 0
+        if savedMode == "standard" && classicVersion == 0 {
+            scrubMode = .turbo
+        } else {
+            // The removed "ultra" rate also falls back to 240x; retain unrelated preferences.
+            scrubMode = savedMode.flatMap { ScrubMode(rawValue: $0) } ?? .turbo
+        }
         cacheMegabytes = try c.decodeIfPresent(Int.self, forKey: .cacheMegabytes) ?? 96
         autoPlayNextEpisode = try c.decodeIfPresent(Bool.self, forKey: .autoPlayNextEpisode) ?? true
         preferSimplifiedChineseSubtitle = try c.decodeIfPresent(Bool.self, forKey: .preferSimplifiedChineseSubtitle) ?? true

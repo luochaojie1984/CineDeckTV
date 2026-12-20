@@ -175,7 +175,7 @@ public struct PlayerScreenView: View {
             } else if !previewOpenHUD && shouldShowSubtitleOverlayLayer {
                 SubtitleOverlayView(
                     timeline: shouldRenderCustomSubtitleOverlay ? overlayCues : SubtitleTimeline(),
-                    currentTime: scrub.isScrubbing ? (scrub.previewTime ?? scrub.synchronizedDisplayTime) : coordinator.currentTime,
+                    currentTime: scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime,
                     style: subtitleStyle,
                     virtualBottomFloor: subtitleVirtualBottomFloor,
                     previewFallbackText: activeDrawer == .subtitles
@@ -387,7 +387,7 @@ public struct PlayerScreenView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     .padding(.horizontal, 40)
-                    .padding(.bottom, 52)
+                        .padding(.bottom, 20)
                     .background(
                         GeometryReader { geo in
                             Color.clear.preference(key: BottomDockHeightPreferenceKey.self, value: geo.size.height)
@@ -1202,7 +1202,6 @@ public struct PlayerScreenView: View {
                 scrubEngine.resetTracking()
                 return .nan
             }
-            scrub.observeSourceRate(scrubEngine.sourceBytesPerSecond)
             switch outcome {
             case .frame(let preview):
                 scrubFramePresenter.present(preview)
@@ -1296,7 +1295,7 @@ public struct PlayerScreenView: View {
             direction: forward ? .forward : .backward,
             currentTime: coordinator.currentTime,
             duration: dur,
-            profile: env.settings.scrubMode.profile,
+            profile: mapProfile(env.settings.scrubMode),
             onPreviewFrame: { target in
                 await previewScrubFrame(at: target)
             }
@@ -1531,11 +1530,6 @@ public struct PlayerScreenView: View {
                         .font(.system(size: 17, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white)
                 }
-                if !isFastPlaying, let pts = scrub.previewTime, abs(pts - displayTime) > 0.5 {
-                    Text("画面 " + formatTime(pts))
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
-                        .foregroundStyle(TVTokens.Color.secondaryText)
-                }
                 Text(deltaText)
                     .font(.system(size: 19, weight: .semibold, design: .monospaced))
                     .foregroundStyle(TVTokens.Color.secondaryText)
@@ -1739,10 +1733,10 @@ public struct PlayerScreenView: View {
                     togglePlayPause()
                     scheduleHUDAutoHide()
                 } label: {
-                Label(coordinator.isPlaying ? "暂停" : "播放",
-                      systemImage: coordinator.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .bold))
-                    .frame(width: 133, height: 56)
+                    Image(systemName: coordinator.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 26, weight: .bold))
+                        .frame(width: 62, height: 62)
+                        .accessibilityLabel(coordinator.isPlaying ? "暂停" : "播放")
                 }
                 .buttonStyle(TVPlayerOptionButtonStyle(isSelected: true, accentTint: TVTokens.Color.accent, cornerRadius: 999))
                 .focused($hudFocus, equals: .playPause)
@@ -1750,25 +1744,21 @@ public struct PlayerScreenView: View {
                 skipButton(forward: true)
             }
             .focusSection()
-            HStack(spacing: 22) {
-                Text(formatTime(time)).fixedSize()
-                TVProgressBar(progress: time / max(total, 1),
-                              tint: Color(cdHex: env.settings.scrubBarColorHex),
-                              secondaryTint: Color(cdHex: env.settings.scrubBarColorHex), height: 10)
-                Text("−" + formatTime(max(0, total - time))).fixedSize()
+            HStack {
+                Text(formatTime(time))
+                Spacer()
+                Text("−" + formatTime(max(0, total - time)))
             }
-            .monospacedDigit().font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(TVTokens.Color.ivory)
+            .monospacedDigit().font(.system(size: 20, weight: .medium))
+            .foregroundStyle(.white.opacity(0.76))
+            .padding(.bottom, 18)
+            TVProgressBar(progress: time / max(total, 1),
+                          tint: Color(cdHex: env.settings.scrubBarColorHex),
+                          secondaryTint: Color(cdHex: env.settings.scrubBarColorHex), height: 10)
         }
-        .padding(.horizontal, 28).padding(.vertical, 18)
+        .padding(.horizontal, 12).padding(.top, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: 21, style: .continuous)
-                .fill(Color(red: 0.044, green: 0.027, blue: 0.065).opacity(0.76))
-                .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.17), lineWidth: 1.5))
-                .allowsHitTesting(false)
-        }
+        .shadow(color: .black.opacity(0.44), radius: 5, y: 2)
         .defaultFocus($hudFocus, .playPause)
         .onAppear {
             if !previewOpenHUD && activeDrawer == nil { claimHUDFocus(.playPause) }
@@ -1881,6 +1871,14 @@ public struct PlayerScreenView: View {
         case .aspectFit: return .aspectFit
         case .aspectFill: return .aspectFill
         case .fill: return .fill
+        }
+    }
+
+    private func mapProfile(_ mode: AppSettings.ScrubMode) -> ScrubProfile {
+        switch mode {
+        case .fine: return .fine
+        case .standard: return .standard
+        case .turbo: return .turbo
         }
     }
 

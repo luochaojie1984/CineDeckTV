@@ -41,12 +41,7 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
     private let openWindowBytes: Int = 2 * 1024 * 1024
 
     private var previewBytes = LiveRangeWindow()
-    private var sourceRate: Double = 0
-    var measuredBytesPerSecond: Double {
-        lock.lock()
-        defer { lock.unlock() }
-        return sourceRate
-    }
+
     private static let averrorEOF: Int32 = -541478725
 
     init(reader: any SynchronousRandomAccessReader) {
@@ -231,16 +226,9 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
             return Int32(hit.count)
         }
         let fetchLen = previewBytes.fetchLength(offset: cursor, want: want, size: totalSize,
-                                                base: isOpenPhase ? openWindowBytes : PreviewPacer.firstRange(bytesPerSecond: sourceRate))
-        let began = ProcessInfo.processInfo.systemUptime
+                                                base: isOpenPhase ? openWindowBytes : 256 * 1024)
         guard let fetched = try? reader.readSync(offset: cursor, length: fetchLen), !fetched.isEmpty else {
             return Self.averrorEOF
-        }
-        // Time only a real cache miss; exclude startup probes and memory hits.
-        let seconds = ProcessInfo.processInfo.systemUptime - began
-        if !isOpenPhase, seconds >= 0.001, fetched.count >= 64 * 1024 {
-            let rate = Double(fetched.count) / seconds
-            sourceRate = sourceRate > 0 ? (0.75 * sourceRate + 0.25 * rate) : rate
         }
         previewBytes.store(fetched, at: cursor)
         let n = min(want, fetched.count)
@@ -280,8 +268,7 @@ private final class ScrubAVIOContext: AbstractAVIOContext, @unchecked Sendable {
 public final class LiveKeyframeScrubEngine: @unchecked Sendable {
     private let workQueue = DispatchQueue(label: "local.personal.cinedecktv.live-scrub", qos: .userInteractive)
     private let latestGeneration = OSAllocatedUnfairLock<UInt64>(initialState: 0)
-    private let lastSourceRate = OSAllocatedUnfairLock<Double>(initialState: 0)
-    public var sourceBytesPerSecond: Double { lastSourceRate.withLock { $0 } }
+
     private var preparedURL: URL?
     private var formatContext: FormatContext?
     private var avioContext: ScrubAVIOContext?
@@ -459,8 +446,6 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
                     backward: backward,
                     generation: myGen
                 )
-                let measured = avioContext?.measuredBytesPerSecond ?? 0
-                lastSourceRate.withLock { $0 = measured }
                 cont.resume(returning: outcome)
             }
         }
@@ -900,8 +885,6 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
 #else
 /// Simulator fallback backed by `AVAssetImageGenerator` (Swift 6 strict-concurrency safe).
 public final class LiveKeyframeScrubEngine: @unchecked Sendable {
-    // URL-backed preview has no direct SMB reader; pace on observed frame latency.
-    public var sourceBytesPerSecond: Double { 0 }
     private final class GeneratorBox: @unchecked Sendable {
         let generator: AVAssetImageGenerator
         init(_ generator: AVAssetImageGenerator) { self.generator = generator }

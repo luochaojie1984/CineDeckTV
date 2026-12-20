@@ -14,13 +14,9 @@ public struct ScrubProfile: Sendable, Equatable {
         self.startDelay = startDelay
     }
 
-    private static func ramp(_ start: Double, _ limit: Double, _ seconds: Double) -> Self {
-        Self(initialRate: start, growth: pow(limit / start, 1.0 / seconds), ceiling: limit)
-    }
-    public static let fine = ramp(6, 60, 3)
-    public static let standard = ramp(15, 240, 2.5)
-    public static let turbo = ramp(30, 480, 2)
-    public static let ultra = ramp(60, 960, 1.5)
+    public static let fine = ScrubProfile(initialRate: 4, growth: 2.15, ceiling: 60)
+    public static let standard = ScrubProfile(initialRate: 6, growth: 2.25, ceiling: 120)
+    public static let turbo = ScrubProfile(initialRate: 10, growth: 2.40, ceiling: 240)
 }
 
 /// 单拍解算结果：目标时间、当前倍速、是否被单调规则丢弃。
@@ -80,7 +76,7 @@ public struct ScrubMath: Sendable {
         return max(0, min(stepped, displayedTime - 1.0))
     }
 
-    /// Frame-locked release for the stepped shuttle; physical holds use the target clock.
+    /// 松手后的落点：以屏幕所见帧为准（关键帧 seek），不回退到更早位置。
     public func releaseTarget(displayedTime: Double, forward: Bool) -> Double {
         min(max(0, displayedTime), max(0, duration))
     }
@@ -92,7 +88,8 @@ public struct ScrubMath: Sendable {
     }
 }
 
-/// One decoder, one replaceable pending target. Only the stepped shuttle locks to the last PTS.
+/// Wall-time budget for a single in-flight decode and one replaceable target.
+/// All times are seconds, not frame counts; the network need not sustain the display rate.
 public struct PreviewPacer: Sendable {
     public private(set) var latency: Double = 0.065
     public init() {}
@@ -100,23 +97,6 @@ public struct PreviewPacer: Sendable {
     public mutating func observe(_ seconds: Double) {
         guard seconds.isFinite, seconds > 0 else { return }
         latency += 0.25 * (min(0.35, max(0.008, seconds)) - latency)
-    }
-    // Keep the UI clock independent. At most one source read is active; when it
-    // finishes late the latest slot can run immediately, without another full wait.
-    public func sampleInterval(readBytesPerSecond: Double, reverse: Bool) -> Double {
-        let read = readBytesPerSecond.isFinite && readBytesPerSecond > 0
-            ? 131_072 / readBytesPerSecond : 0
-        let decode = latency * (reverse ? 0.8 : 0.6)
-        return min(0.10, max(1.0 / 60.0, max(read, decode)))
-    }
-
-    /// Adapt the first range after a discontinuity. LiveRangeWindow still limits
-    /// sequential growth and the memory budget independently.
-    public static func firstRange(bytesPerSecond: Double) -> Int {
-        guard bytesPerSecond.isFinite, bytesPerSecond > 0 else { return 256 * 1024 }
-        if bytesPerSecond < 8 * 1024 * 1024 { return 128 * 1024 }
-        if bytesPerSecond >= 32 * 1024 * 1024 { return 512 * 1024 }
-        return 256 * 1024
     }
 
     public func advance(from target: Double, displayed: Double, rate: Double,

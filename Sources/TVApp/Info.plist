@@ -5,9 +5,9 @@
     <key>CFBundleDisplayName</key>
     <string>CineDeck 影院</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.9.8</string>
+    <string>0.9.9</string>
     <key>CFBundleVersion</key>
-    <string>28</string>
+    <string>29</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

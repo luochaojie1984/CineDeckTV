@@ -10,12 +10,24 @@ struct CatalogChineseTests {
         #expect(CatalogChinese.label("Original Film 01.mkv") == "Original Film 01.mkv")
         #expect(CatalogChinese.label("HDR10+") == "HDR10+")
     }
+    @Test func localizedCompoundsAndVariants() {
+        #expect(CatalogChinese.label("コラボ作品") == "合作作品")
+        #expect(CatalogChinese.label("サンプル動画") == "样片")
+        #expect(CatalogChinese.label("ﾏｯｻｰｼﾞ・温泉") == "按摩 · 温泉")
+        #expect(CatalogChinese.label("温泉／自定义") == "温泉／自定义")
+        #expect(CatalogChinese.label("和服・浴衣") == "和服与浴衣")
+        #expect(CatalogChinese.display("女優", for: "genre") == "女演员")
+        #expect(CatalogChinese.display("女優", for: "actor") == "女優")
+        let menu = CatalogChinese.menuTitles(["メガネ", "めがね", "メガネ"], for: "genre")
+        #expect(Set(menu.values) == Set(["眼镜（1）", "眼镜（2）"]))
+    }
     @Test func disambiguatedMenus() {
         let raw = ["Drama", "ドラマ", "剧情", "Romance"]
         let names = CatalogChinese.menuTitles(raw, for: "genre")
         #expect(names.count == 4)
         #expect(Set(names.values).count == 4)
-        #expect(names["Drama"] == "剧情（Drama）")
+        #expect(names["Drama"] == "剧情（1）")
+        #expect(names["ドラマ"] == "剧情（2）")
         #expect(names["Romance"] == "爱情")
         #expect(CatalogChinese.display("Drama", for: "actor") == "Drama")
         #expect(CatalogChinese.display("2026", for: "year") == "2026")

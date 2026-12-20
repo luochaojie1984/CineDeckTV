@@ -222,12 +222,6 @@ public struct TVProgressBar: View {
                                              startPoint: .leading, endPoint: .trailing))
                         .frame(width: width)
                 }
-                if height >= 9, geo.size.width >= 16 {
-                    Circle().fill(TVTokens.Color.ivory)
-                        .frame(width: 15, height: 15)
-                        .overlay(Circle().strokeBorder(TVTokens.Color.accent, lineWidth: 2))
-                        .offset(x: min(max(0, width - 7.5), geo.size.width - 15))
-                }
             }
             .overlay {
                 Capsule().strokeBorder(

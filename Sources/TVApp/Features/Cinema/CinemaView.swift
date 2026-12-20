@@ -53,7 +53,7 @@ private final class TheaterModel: ObservableObject {
         if preview {
             paired = true
             let film = CinemaFilm(id: "preview", title: "夜行列车", number: "TEST-001", year: "2026", poster: "",
-                plot: "模拟器界面检查", actors: [], genres: ["ドラマ", "Exclusive"], versions: [
+                plot: "模拟器界面检查", actors: [], genres: ["サンプル動画", "コラボ作品"], versions: [
                 CinemaVersion(path: "test.mkv", size: 1024, restored: false),
                 CinemaVersion(path: "test-R.mkv", size: 1024, restored: true)])
             page = CinemaPage(host: "nas.local", share: "Movies", total: 1, items: [film],

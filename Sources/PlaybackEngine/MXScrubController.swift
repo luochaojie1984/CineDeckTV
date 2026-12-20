@@ -8,8 +8,10 @@ public enum ShuttleStepResult: Equatable, Sendable {
     case exitedToNormalPlayback(commitTime: TimeInterval)
 }
 
-/// Long press: a monotonic target clock and one replaceable preview request.
-/// Shuttle uses frame-locked stepping. Short steps and touch retain their own targets.
+/// 仿 AuraTV 最新版闭环测速同步快进/快退控制器（适配 CineDeckTV Liquid Glass 悬浮胶囊）：
+/// - 60Hz 闭环时钟 + 无死上限动态前瞻窗口 (`max(0.8, speed * 0.45)`)，兼顾低速丝滑与高速 60x~240x 穿透力
+/// - 根据最近 0.65s 真实画面时间戳计算 `actualVisualSpeed`，显示倍速与胶囊进度条始终与画面真实推进锁步
+/// - 支持：短按定长连点跳秒 / 多级倍速穿梭 (`2x~128x`) / 长按非线性平滑加速 / Siri Remote 触控板划屏
 @MainActor
 public final class MXScrubController: ObservableObject {
     public enum Direction: Equatable, Sendable { case forward, backward }
@@ -38,10 +40,7 @@ public final class MXScrubController: ObservableObject {
     public private(set) var previewLatencyMS = 0
     private var anchorTime: TimeInterval = 0
     private var currentDuration: TimeInterval = 0
-    private var sourceBytesPerSecond: Double = 0
-    public func observeSourceRate(_ rate: Double) {
-        if rate.isFinite && rate >= 0 { sourceBytesPerSecond = rate }
-    }
+    private var pressStartWallTime: CFTimeInterval = 0
     private var lastFrameWallTime: CFTimeInterval = 0
     private var currentDirectionSign: Double = 1.0
     private var hasRenderedFrameInSession: Bool = false
@@ -83,20 +82,11 @@ public final class MXScrubController: ObservableObject {
         return false
     }
 
-    public var isHolding: Bool {
-        if case .hold = activeMode { return true }
-        return false
-    }
-
-    /// Never substitute an old decoded PTS for a user's long-press target.
     public var synchronizedDisplayTime: TimeInterval {
-        if case .shortStep = activeMode { return targetTime }
-        if isHolding { return targetTime }
+        if case .shortStep = activeMode {
+            return targetTime
+        }
         return hasRenderedFrameInSession ? displayedFrameTime : targetTime
-    }
-
-    public var previewTime: TimeInterval? {
-        isHolding && hasRenderedFrameInSession ? displayedFrameTime : nil
     }
 
     public var synchronizedDeltaSeconds: TimeInterval {
@@ -113,8 +103,8 @@ public final class MXScrubController: ObservableObject {
             let synced = synchronizedDisplaySpeed(requested: requestedSpeed)
             return (gear >= 0 ? "▶▶ " : "◀◀ ") + (synced == 0 ? "…" : "\(synced)×")
         case .hold(let dir):
-            let arrow = dir == .forward ? "▶▶" : "◀◀"
-            return "\(arrow) 目标 \(Int(requestedSpeed.rounded()))×"
+            let synced = synchronizedDisplaySpeed(requested: requestedSpeed)
+            return (dir == .forward ? "▶▶ " : "◀◀ ") + (synced == 0 ? "…" : "\(synced)×")
         case .touchpad:
             return synchronizedDeltaSeconds >= 0 ? ">>>" : "<<<"
         }
@@ -228,7 +218,7 @@ public final class MXScrubController: ObservableObject {
         return .active(gear: nextGear)
     }
 
-    // MARK: - Long press: independent absolute clock, not a queue of seeks
+    // MARK: - Mode 2: 长按闭环同步快进 / 快退
 
     public func beginHold(
         direction: Direction,
@@ -246,28 +236,31 @@ public final class MXScrubController: ObservableObject {
             currentDuration = duration
         }
 
-        targetTime = synchronizedDisplayTime
+        if hasRenderedFrameInSession { targetTime = displayedFrameTime }
         activeMode = .hold(direction)
         isShowingBar = true
         currentDirectionSign = direction == .forward ? 1.0 : -1.0
-        let started = CACurrentMediaTime()
-        let timeline = HoldTimeline(start: targetTime, duration: duration,
-                                    forward: direction == .forward, profile: profile)
+        pressStartWallTime = CACurrentMediaTime()
         requestedSpeed = profile.initialRate
+        pendingPreviewTarget = targetTime
+
+        let math = ScrubMath(profile: profile, duration: max(duration, 1))
         let tickDelay = tickIntervalNs
+
         tickTask?.cancel()
-        tickTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
+        tickTask = Task { [weak self] in
+            guard let self else { return }
+            var lastWall = CACurrentMediaTime()
+            try? await Task.sleep(nanoseconds: tickDelay)
+            while !Task.isCancelled && self.isScrubbing {
+                let now = CACurrentMediaTime()
+                let dt = min(0.05, max(0.004, now - lastWall))
+                lastWall = now
+                let elapsed = max(0, now - self.pressStartWallTime)
+                let rawRate = math.rate(after: elapsed)
+                let speed = rawRate > 0 ? rawRate : profile.initialRate
+                self.advanceClock(speed: speed, dt: dt, dirSign: self.currentDirectionSign)
                 try? await Task.sleep(nanoseconds: tickDelay)
-                guard let self, !Task.isCancelled, self.isScrubbing, self.isHolding else { return }
-                let sample = timeline.sample(elapsed: CACurrentMediaTime() - started)
-                if self.requestedSpeed != sample.rate { self.requestedSpeed = sample.rate }
-                let next = sample.targetTime
-                if self.targetTime != next {
-                    self.targetTime = next
-                    self.pendingPreviewTarget = next
-                }
-                if next == 0 || next == self.currentDuration { break }
             }
         }
 
@@ -378,8 +371,6 @@ public final class MXScrubController: ObservableObject {
         displayedFrameTime = anchorTime
         currentDuration = max(0, duration)
         pacer = PreviewPacer()
-        sourceBytesPerSecond = 0
-        lastAttempt = 0
         previewFPS = 0
         previewLatencyMS = 0
         lastDecodedRequestTarget = -.infinity
@@ -453,18 +444,7 @@ public final class MXScrubController: ObservableObject {
             defer {
                 if epoch == self.sessionEpoch { self.decodeLoopTask = nil }
             }
-            while !Task.isCancelled, self.isScrubbing, self.pendingPreviewTarget != nil {
-                if self.isHolding {
-                    let cadence = self.pacer.sampleInterval(readBytesPerSecond: self.sourceBytesPerSecond,
-                                                           reverse: self.movingBackward)
-                    let remaining = cadence - (CACurrentMediaTime() - self.lastAttempt)
-                    if remaining > 0 {
-                        try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                    }
-                }
-                // Consume only after waiting: all intervening targets have been replaced.
-                guard !Task.isCancelled, self.isScrubbing, epoch == self.sessionEpoch,
-                      let target = self.pendingPreviewTarget else { break }
+            while !Task.isCancelled, self.isScrubbing, let target = self.pendingPreviewTarget {
                 self.pendingPreviewTarget = nil
                 let start = CACurrentMediaTime()
                 let direction = self.currentDirectionSign
