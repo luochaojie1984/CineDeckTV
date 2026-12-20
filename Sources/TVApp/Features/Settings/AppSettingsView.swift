@@ -191,7 +191,7 @@ public struct AppSettingsView: View {
             }
 
         case .appearance:
-            settingCard(title: "进度条高亮色", subtitle: "播放与快进快退共用屏幕底部的透明进度条") {
+            settingCard(title: "进度条高亮色", subtitle: "快进快退使用底部居中的悬浮玻璃胶囊，按返回键可取消") {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
                     ForEach(AppSettings.ScrubBarColorPreset.allCases, id: \.self) { preset in
                         let selected = env.settings.scrubBarColorHex.caseInsensitiveCompare(preset.rawValue) == .orderedSame
@@ -288,7 +288,7 @@ public struct AppSettingsView: View {
         let barColor = Color(cdHex: env.settings.scrubBarColorHex)
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("底部玻璃进度条 · 实时预览", systemImage: "rectangle.and.hand.point.up.left.filled")
+                Label("居中悬浮液态玻璃胶囊 · 实时预览", systemImage: "rectangle.and.hand.point.up.left.filled")
                     .font(.system(size: 22, weight: .bold))
                 Spacer()
                 Text(currentColorPresetName)
@@ -307,17 +307,29 @@ public struct AppSettingsView: View {
                         .foregroundStyle(TVTokens.Color.secondaryText)
                     Text("01:08:40")
                         .font(.system(size: 22, weight: .bold, design: .monospaced))
-                Spacer(minLength: 20)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.22)).frame(width: 340, height: 7)
+                        Capsule()
+                            .fill(LinearGradient(colors: [barColor, barColor.opacity(0.65)], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: 138, height: 7)
+                            .shadow(color: barColor.opacity(0.65), radius: 6)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(Color.white)
+                            .frame(width: 3, height: 12)
+                            .offset(x: 137)
+                    }
                     Text("02:49:00")
                         .font(.system(size: 19, weight: .medium, design: .monospaced))
                         .foregroundStyle(TVTokens.Color.secondaryText)
                 }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 15)
+                .classicPlayerGlass(cornerRadius: TVTokens.Radius.capsule, clear: false)
                 Spacer()
             }
-            TVProgressBar(progress: 0.41, tint: barColor, secondaryTint: barColor, height: 10)
         }
         .padding(26)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel, clear: false, tint: barColor.opacity(0.06))
+        .classicPlayerGlass(cornerRadius: TVTokens.Radius.panel, clear: false, tint: barColor.opacity(0.06))
         .focusSection()
     }
 

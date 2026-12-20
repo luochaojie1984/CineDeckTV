@@ -142,6 +142,13 @@ public struct PlayerScreenView: View {
         return shouldRenderCustomSubtitleOverlay
     }
 
+    private var previewScrubCapsule: Bool {
+        #if targetEnvironment(simulator)
+        previewOpenHUD && ProcessInfo.processInfo.environment["CINEDECK_CAPSULE_PREVIEW"] == "1"
+        #else
+        false
+        #endif
+    }
     public var body: some View {
         ZStack {
             if previewOpenHUD {
@@ -300,7 +307,7 @@ public struct PlayerScreenView: View {
             }
 
             // 快进/快退悬浮胶囊进度条：尽量贴近底边（bottom=14）
-            if !showHUD && !previewOpenHUD && (scrub.isShowingBar || isFastPlaying) {
+            if !showHUD && ((!previewOpenHUD && (scrub.isShowingBar || isFastPlaying)) || previewScrubCapsule) {
                 compactBottomScrubBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .allowsHitTesting(false)
@@ -459,7 +466,7 @@ public struct PlayerScreenView: View {
                 subtitleStyle.fontSize = 66
                 subtitleStyle.foregroundHex = "#FFD859"
                 subtitleStyle.bottomInset = 8
-                let clean = ProcessInfo.processInfo.environment["CINEDECK_CLEAN_PREVIEW"] == "1"
+                let clean = previewScrubCapsule || ProcessInfo.processInfo.environment["CINEDECK_CLEAN_PREVIEW"] == "1"
                 showHUD = !clean
                 showTechStats = false
                 activeDrawer = clean || ProcessInfo.processInfo.environment["CINEDECK_TOOLS_PREVIEW"] == "1" ? nil : .subtitles
@@ -1497,11 +1504,12 @@ public struct PlayerScreenView: View {
                        startPoint: .leading, endPoint: .trailing).ignoresSafeArea()
     }
 
+    /// tvOS Liquid Glass 居中悬浮快进胶囊：尽量贴近底边（bottom=18）
     private var compactBottomScrubBar: some View {
         let barColor = Color(cdHex: env.settings.scrubBarColorHex)
-        let displayTime = isFastPlaying ? coordinator.currentTime : scrub.synchronizedDisplayTime
-        let deltaSec = isFastPlaying ? (coordinator.currentTime - fastPlayAnchorTime) : scrub.synchronizedDeltaSeconds
-        let total = max(1.0, coordinator.duration)
+        let displayTime = previewOpenHUD ? 4120.0 : isFastPlaying ? coordinator.currentTime : scrub.synchronizedDisplayTime
+        let deltaSec = previewOpenHUD ? 138.0 : isFastPlaying ? (coordinator.currentTime - fastPlayAnchorTime) : scrub.synchronizedDeltaSeconds
+        let total = previewOpenHUD ? 10140.0 : max(1.0, coordinator.duration)
         let ratio = min(max(displayTime / total, 0), 1)
         let sign = deltaSec >= 0 ? "+" : "-"
         let deltaText = "\(sign)\(formatTime(abs(deltaSec)))"
@@ -1514,21 +1522,21 @@ public struct PlayerScreenView: View {
                     : String(format: "%.1fx", max(0.5, fastPlayMeasuredRate))
                 return ">>> \(rateText)"
             }
-            return scrub.speedLabel
+            return previewOpenHUD ? "▶▶ 240×" : scrub.speedLabel
         }()
 
         return VStack {
             Spacer()
+            if showTechStats && !isFastPlaying && !previewOpenHUD {
+                Text("\(scrub.previewFPS) 帧/秒 · \(scrub.previewLatencyMS) ms  ·  返回键取消")
+                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white).shadow(color: .black, radius: 3)
+            }
             HStack(spacing: 16) {
                 if !speedBadge.isEmpty {
                     Text(speedBadge)
                         .font(.system(size: 24, weight: .heavy, design: .monospaced))
                         .foregroundStyle(barColor)
-                }
-                if showTechStats && !isFastPlaying {
-                    Text("\(scrub.previewFPS) 帧/秒 · \(scrub.previewLatencyMS) ms")
-                        .font(.system(size: 17, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white)
                 }
                 Text(deltaText)
                     .font(.system(size: 19, weight: .semibold, design: .monospaced))
@@ -1537,21 +1545,32 @@ public struct PlayerScreenView: View {
                 Text(formatTime(displayTime))
                     .font(.system(size: 22, weight: .bold, design: .monospaced))
 
-                Spacer(minLength: 18)
+                GeometryReader { proxy in
+                    let fillWidth = max(0, proxy.size.width * ratio)
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.22))
+                        Capsule()
+                            .fill(LinearGradient(colors: [barColor, barColor.opacity(0.65)], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: fillWidth)
+                            .shadow(color: barColor.opacity(0.55), radius: 5)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(Color.white)
+                            .frame(width: 3, height: 11)
+                            .offset(x: max(0, min(proxy.size.width - 3, fillWidth - 1.5)))
+                    }
+                }
+                .frame(width: 440, height: 7)
 
-                Label("返回键取消", systemImage: "chevron.backward.circle")
-                    .font(TVTokens.Typography.tertiary)
-                Text(formatTime(coordinator.duration))
+                Text(formatTime(previewOpenHUD ? total : coordinator.duration))
                     .font(.system(size: 19, weight: .medium, design: .monospaced))
                     .foregroundStyle(TVTokens.Color.secondaryText)
             }
-            .lineLimit(1).minimumScaleFactor(0.78)
-            .shadow(color: .black, radius: 3, y: 1)
-            .padding(.bottom, 24)
-            TVProgressBar(progress: ratio, tint: barColor, secondaryTint: barColor, height: 10)
-                .padding(.bottom, 20)
+            .padding(.horizontal, 26)
+            .padding(.vertical, 13)
+            .classicPlayerGlass(cornerRadius: TVTokens.Radius.capsule, clear: false)
+            .padding(.bottom, 18)
         }
-        .padding(.horizontal, 52)
         .ignoresSafeArea(.container, edges: .bottom)
         .allowsHitTesting(false)
     }
@@ -1751,14 +1770,14 @@ public struct PlayerScreenView: View {
             }
             .monospacedDigit().font(.system(size: 20, weight: .medium))
             .foregroundStyle(.white.opacity(0.76))
-            .padding(.bottom, 18)
-            TVProgressBar(progress: time / max(total, 1),
+            .padding(.bottom, 3)
+            ClassicTransportProgress(progress: time / max(total, 1),
                           tint: Color(cdHex: env.settings.scrubBarColorHex),
-                          secondaryTint: Color(cdHex: env.settings.scrubBarColorHex), height: 10)
+                          secondaryTint: TVTokens.Color.violet, height: 9)
         }
-        .padding(.horizontal, 12).padding(.top, 12)
+        .padding(.horizontal, 28).padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .shadow(color: .black.opacity(0.44), radius: 5, y: 2)
+        .classicPlayerGlass(cornerRadius: 30, clear: false)
         .defaultFocus($hudFocus, .playPause)
         .onAppear {
             if !previewOpenHUD && activeDrawer == nil { claimHUDFocus(.playPause) }
@@ -1991,5 +2010,48 @@ private extension Color {
             blue: Double(rgb & 0xFF) / 255.0,
             opacity: 1.0
         )
+    }
+}
+
+private struct ClassicTransportProgress: View {
+    let progress: Double
+    let tint: Color
+    let secondaryTint: Color
+    let height: CGFloat
+
+    init(
+        progress: Double,
+        tint: Color = TVTokens.Color.accent,
+        secondaryTint: Color = TVTokens.Color.violet,
+        height: CGFloat = 7
+    ) {
+        self.progress = progress
+        self.tint = tint
+        self.secondaryTint = secondaryTint
+        self.height = height
+    }
+
+    var body: some View {
+        let clamped = min(max(progress.isFinite ? progress : 0, 0), 1)
+        GeometryReader { geo in
+            let w = max(height, geo.size.width * clamped)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.16))
+                if clamped > 0.005 {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [tint, secondaryTint],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: min(geo.size.width, w))
+                        .shadow(color: tint.opacity(0.55), radius: 6, x: 0, y: 0)
+                }
+            }
+        }
+        .frame(height: height)
     }
 }
