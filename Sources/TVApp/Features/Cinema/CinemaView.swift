@@ -250,13 +250,13 @@ struct CinemaView: View {
     private var preview: Bool { env.previewScenario == .cinema }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 22) {
-                Text("影院模式").font(TVTokens.Typography.pageTitle).lineLimit(1)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 20) {
+                StageCaption("影院模式")
                     .accessibilityIdentifier("mode.cinema")
-                Text(!model.paired ? "待配对" : model.statusUnavailable ? "连接中断" : model.loading ? "读取中" : "C I N E D E C K")
-                    .font(.system(size: 20, weight: .medium, design: .serif))
-                    .foregroundStyle(TVTokens.Color.accent).lineLimit(1)
+                Text(!model.paired ? "待配对" : model.statusUnavailable ? "连接中断" : model.loading ? "读取中" : "已连接")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
                 Spacer()
                 if model.loading { ProgressView() }
                 Button(action: onHome) { Label("极简模式", systemImage: "house") }
@@ -280,7 +280,7 @@ struct CinemaView: View {
             }.focusSection()
             if model.paired { library } else { pairing }
         }
-        .padding(.horizontal, 100).padding(.vertical, 34)
+        .padding(.horizontal, 88).padding(.vertical, 16)
         .onAppear {
             if env.previewScenario != .home { model.start(preview: preview) }
         }
@@ -323,10 +323,11 @@ struct CinemaView: View {
     }
 
     private var pairing: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            Label("连接私人影院", systemImage: "lock.shield").font(.system(size: 34, weight: .medium))
+        VStack(alignment: .leading, spacing: 22) {
+            StageCaption("首次连接   ·   私人影院")
+            Text("连接私人影院服务").font(.system(size: 44, weight: .bold))
                 .accessibilityIdentifier("cinema.pair")
-            Text("按遥控器中键，粘贴 影院服务的完整配对码。输入后按下，选择「连接影院」。")
+            Text("按确定键输入影院服务提供的完整配对码。验证成功后会在本机安全保存。")
                 .font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.secondaryText)
             SecureField("服务器配对码", text: $code)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -352,11 +353,11 @@ struct CinemaView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .focusSection()
-            Text(model.message.isEmpty ? "需要的是私人影院长码，不是 Apple 验证码。按返回可回到极简模式。" : model.message)
+            Text(model.message.isEmpty ? "请使用影院配对码，而非 Apple 验证码。按返回键可回到极简模式。" : model.message)
                 .font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.accent)
                 .lineLimit(2).accessibilityIdentifier("cinema.pair.message")
-        }.padding(52).tvGlassSurface(cornerRadius: 30)
-            .frame(maxWidth: 1150, maxHeight: .infinity, alignment: .leading)
+        }.padding(48).background(StagePanel(radius: 23))
+        .frame(maxWidth: 1050, maxHeight: .infinity, alignment: .leading)
         .frame(maxWidth: .infinity)
         .focusSection()
     }
@@ -408,17 +409,17 @@ struct CinemaView: View {
                 Button("解除配对", role: .destructive) { model.forget() }
             }
         }.font(TVTokens.Typography.secondary).foregroundStyle(TVTokens.Color.secondaryText)
+        .padding(.horizontal, 18).padding(.vertical, 6)
+        .background(StagePanel(radius: 14))
         ScrollViewReader { reader in
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 5), spacing: 24) {
-                    let mixedArt = model.page?.items.contains { $0.poster.hasPrefix("https://") } == true
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 3), spacing: 22) {
                     ForEach(model.page?.items ?? []) { film in
                         Button {
                             lastFilm = film.id
                             selected = film
                         } label: {
                             CinemaTile(film: film)
-                                .frame(maxWidth: .infinity, minHeight: mixedArt ? 386 : 122, alignment: .center)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(TVCardButtonStyle(cornerRadius: 20, focusedScale: 1.028))
@@ -562,18 +563,55 @@ private struct CinemaPoster: View {
 private struct CinemaTile: View {
     let film: CinemaFilm
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let url = URL(string: film.poster), url.scheme == "https" {
-                CinemaPoster(url: url, fallback: film.number)
-                .frame(maxWidth: .infinity).frame(height: 244)
-                .clipShape(RoundedRectangle(cornerRadius: 13))
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                StageCaption([film.number, film.year].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                Spacer(minLength: 0)
+                Text("\(film.versions.count) 个版本")
+                    .font(.system(size: 17, weight: .medium)).fixedSize()
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 7))
             }
-            Text(film.caption).font(.system(size: 24, weight: .medium)).lineLimit(2, reservesSpace: true)
-                .multilineTextAlignment(.leading).truncationMode(.middle)
-            Text([film.year, film.actors.first ?? "", film.versions.count > 1 ? "\(film.versions.count) 个版本" : film.number]
-                .filter { !$0.isEmpty }.joined(separator: "  ·  "))
-                .font(.system(size: 18)).lineLimit(1).truncationMode(.middle).foregroundStyle(TVTokens.Color.accent)
-        }.padding(17).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .top, spacing: 18) {
+                if let url = URL(string: film.poster), url.scheme == "https" {
+                    CinemaPoster(url: url, fallback: film.number)
+                        .frame(width: 112, height: 163)
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(film.caption).font(.system(size: 32, weight: .bold))
+                        .lineLimit(2).truncationMode(.middle)
+                    if !film.actors.isEmpty || !film.genres.isEmpty {
+                        Text((Array(film.actors.prefix(2)) + Array(film.genres.prefix(2))).joined(separator: "  ·  "))
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(TVTokens.Color.accent).lineLimit(1)
+                    }
+                    if !film.plot.isEmpty {
+                        Text(film.plot).font(.system(size: 19)).lineLimit(3)
+                            .foregroundStyle(TVTokens.Color.secondaryText)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped()
+            Divider()
+            HStack(spacing: 10) {
+                ForEach(Array(film.versions.prefix(2))) { version in
+                    let label = version.restored ? "去码版 R" : "原版"
+                    let size = version.size > 0 ? "  ·  " + ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file) : ""
+                    Text(label + size).font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(version.restored ? TVTokens.Color.accent : TVTokens.Color.ivory)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 7))
+                }
+                if film.versions.count > 2 {
+                    Text("+\(film.versions.count - 2)").font(.system(size: 17)).fixedSize()
+                }
+            }
+        }
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 338).multilineTextAlignment(.leading)
     }
 }
 
@@ -597,7 +635,7 @@ private struct CinemaDetails: View {
                         Button { onPlay(v) } label: {
                             HStack {
                                 Image(systemName: "play.fill")
-                                Text(v.restored ? "去码版 R" : "播放").font(TVTokens.Typography.button)
+                            Text(v.restored ? "去码版 R" : "播放原版").font(TVTokens.Typography.button)
                             Text(v.path).lineLimit(1).truncationMode(.middle).font(.system(size: 19)).layoutPriority(-1)
                                 Spacer()
                                 if v.size > 0 { Text(ByteCountFormatter.string(fromByteCount: v.size, countStyle: .file)) }

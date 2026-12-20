@@ -82,14 +82,14 @@ struct RootView: View {
                         selectedTab = .sources
                     }
                 )
-                .tabItem { Label("首页", systemImage: "sparkles.tv") }
+            .tabItem { Text("首页") }
                 .tag(MainTab.home)
 
                 CinemaView(onPlay: { source, entry in
                     playingTarget = PlaybackTarget(source: source, entry: entry,
                         resumePosition: env.resumePosition(source: source, path: entry.path) ?? 0)
                 }, onHome: { showMode(.home) }, requestHeaderFocus: $cinemaEntry, backEvent: cinemaBack)
-                .tabItem { Label("影院", systemImage: "film.stack") }
+            .tabItem { Text("影院") }
                 .tag(MainTab.cinema)
 
                 DriveBrowserView(
@@ -109,7 +109,7 @@ struct RootView: View {
                         selectedTab = landing
                     }
                 )
-                .tabItem { Label("片库", systemImage: "externaldrive.connected.to.line.below") }
+            .tabItem { Text("片库") }
                 .tag(MainTab.browser)
 
                 HistoryView(
@@ -121,7 +121,7 @@ struct RootView: View {
                         selectedTab = .browser
                     }
                 )
-                .tabItem { Label("历史", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90") }
+            .tabItem { Text("历史") }
                 .tag(MainTab.history)
 
                 HistoryView(favorites: true, onResumeRecord: { resumePlayback(for: $0) },
@@ -129,7 +129,7 @@ struct RootView: View {
                                 selectedSource = source
                                 selectedTab = .browser
                             })
-                .tabItem { Label("收藏", systemImage: "heart") }
+            .tabItem { Text("收藏") }
                 .tag(MainTab.favorites)
 
                 SourceManagerView(
@@ -141,11 +141,11 @@ struct RootView: View {
                         selectedTab = .browser
                     }
                 )
-                .tabItem { Label("文件源", systemImage: "server.rack") }
+            .tabItem { Text("文件源") }
                 .tag(MainTab.sources)
 
                 AppSettingsView(onBack: { selectedTab = landing })
-                    .tabItem { Label("设置", systemImage: "slider.horizontal.3") }
+            .tabItem { Text("设置") }
                     .tag(MainTab.settings)
             }
             .tabViewStyle(.automatic)
@@ -156,6 +156,19 @@ struct RootView: View {
                     cinemaBack &+= 1
                 } else { withAnimation(TVTokens.Motion.focus) { selectedTab = landing } }
             } : nil)
+            HStack {
+                Text("CINEDECK").tracking(3).font(.system(size: 21, weight: .bold))
+                    .foregroundStyle(TVTokens.Color.accent)
+                Text("4K").tracking(2).foregroundStyle(TVTokens.Color.accent.opacity(0.72))
+                Spacer()
+                Text(selectedTab == .cinema ? "影院模式" : (selectedTab == .home ? "极简模式" : ""))
+                    .foregroundStyle(TVTokens.Color.secondaryText)
+            }
+            .font(.system(size: 18, weight: .medium))
+            .frame(height: 62)
+            .padding(.horizontal, 92)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .allowsHitTesting(false).accessibilityHidden(true)
         }
         .fullScreenCover(item: $playingTarget, onDismiss: {
             env.playerClosed = UUID()

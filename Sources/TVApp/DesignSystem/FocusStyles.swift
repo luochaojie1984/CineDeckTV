@@ -42,20 +42,11 @@ public struct TVCardButtonStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
-                .background(fillColor, in: shape)
-                .background {
-                    if isFocused {
-                        shape.fill(LinearGradient(colors: [accentTint.opacity(0.24),
-                                    TVTokens.Color.rose.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
-                }
+            .background(isFocused ? Color(red: 0.19, green: 0.145, blue: 0.18) : fillColor, in: shape)
                 .clipShape(shape)
                 .overlay {
-                    shape.strokeBorder(
-                        LinearGradient(colors: isFocused ? [.white, accentTint, TVTokens.Color.amber, .white]
-                                                        : [.white.opacity(0.14), .white.opacity(0.034)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: isFocused ? 3 : 1)
+                shape.strokeBorder(isFocused ? TVTokens.Color.accent : Color.white.opacity(0.105),
+                                   lineWidth: isFocused ? 3.5 : 1)
                 }
                 .shadow(color: isFocused ? accentTint.opacity(0.16) : .clear, radius: 9, y: 3)
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : (isFocused ? focusedScale : 1)))
@@ -134,9 +125,9 @@ public struct TVPlayerOptionButtonStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             configuration.label
-                .foregroundStyle(isFocused ? Color.black : (isSelected ? Color.white : Color.white.opacity(0.88)))
-                .background(shape.fill(isFocused ? TVTokens.Color.accent : (isSelected ? accentTint.opacity(0.19) : Color.white.opacity(0.065))))
-                .overlay(shape.strokeBorder(isSelected && !isFocused ? accentTint.opacity(0.66) : .clear, lineWidth: 1.5))
+            .foregroundStyle(isFocused ? Color.black : TVTokens.Color.ivory)
+            .background(shape.fill(isFocused ? TVTokens.Color.ivory : (isSelected ? accentTint.opacity(0.20) : Color.white.opacity(0.075))))
+            .overlay(shape.strokeBorder(isFocused ? TVTokens.Color.accent : (isSelected ? accentTint.opacity(0.58) : Color.white.opacity(0.11)), lineWidth: isFocused ? 3 : 1))
                 .clipShape(shape)
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : (isFocused ? 1.035 : 1)))
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isFocused)

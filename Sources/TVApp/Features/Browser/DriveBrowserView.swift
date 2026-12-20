@@ -246,7 +246,7 @@ private struct DriveDirectoryPage: View {
         VStack(spacing: 22) {
             GeometryReader { bounds in
                 let available = max(0, bounds.size.width - 30)
-                let sidebar = min(available * 0.34, max(336, available * 0.26))
+                let sidebar = min(available * 0.34, max(336, available * 0.265))
                 HStack(alignment: .top, spacing: 30) {
                     panel(width: sidebar, height: bounds.size.height,
                           title: "外部存储", subtitle: "\(env.sources.count)") {
@@ -260,8 +260,8 @@ private struct DriveDirectoryPage: View {
             }
             toolbar.focusSection()
         }
-        .padding(.horizontal, 92)
-        .padding(.vertical, 26)
+        .padding(.horizontal, 80)
+        .padding(.vertical, 18)
         .defaultFocus($mountFocus, !entered && isAtRoot ? source?.id : nil, priority: .userInitiated)
         .onExitCommand(perform: goBack)
         .onChange(of: mountFocus) { _, value in
@@ -321,27 +321,17 @@ private struct DriveDirectoryPage: View {
     private func panel<Content: View>(width: CGFloat, height: CGFloat,
                                        title: String, subtitle: String,
                                        @ViewBuilder content: () -> Content) -> some View {
-        let shell = RoundedRectangle(cornerRadius: 26, style: .continuous)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 18) {
-                Capsule().fill(TVTokens.Color.amber).frame(width: 4, height: 23)
-                Text(title).font(.system(size: 27, weight: .semibold)).fixedSize()
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 16) {
+                StageCaption(title).fixedSize()
+                Text(subtitle).font(.system(size: 20, weight: .medium)).lineLimit(1)
+                    .truncationMode(.middle).foregroundStyle(TVTokens.Color.secondaryText)
                 Spacer(minLength: 0)
-                Text(subtitle).font(TVTokens.Typography.secondary)
-                    .lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(TVTokens.Color.secondaryText)
             }
-            .frame(height: 84).padding(.horizontal, 28)
-            Divider().overlay(.white.opacity(0.12))
+            .frame(height: 50).padding(.horizontal, 15)
             content()
         }
         .frame(width: width, height: height, alignment: .topLeading)
-        .background(shell.fill(LinearGradient(colors: [TVTokens.Color.rose.opacity(0.105),
-                                                      .black.opacity(0.15)],
-                              startPoint: .topLeading, endPoint: .bottomTrailing)))
-        .overlay(shell.strokeBorder(LinearGradient(colors: [TVTokens.Color.accent.opacity(0.24),
-                                  .white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing)))
-        .clipShape(shell)
         .focusSection()
     }
 
@@ -378,7 +368,7 @@ private struct DriveDirectoryPage: View {
                         .padding(.horizontal, 20).padding(.vertical, 14)
                     }
                     .buttonStyle(TVCardButtonStyle(cornerRadius: 18,
-                        fillColor: current ? TVTokens.Color.accent.opacity(0.14) : .white.opacity(0.04),
+                                    fillColor: current ? TVTokens.Color.accent.opacity(0.14) : TVTokens.Color.cardSurface,
                         focusedScale: 1))
                     .focused($mountFocus, equals: mount.id)
                     .accessibilityIdentifier(current ? "browser.mount.active" : "browser.mount")
@@ -524,10 +514,11 @@ private struct DriveDirectoryPage: View {
             }
             .layoutPriority(1)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 12).padding(.top, 12)
+        .overlay(alignment: .top) { Divider() }
     }
     private func listContent(source: MediaSourceConfig) -> some View {
-        LazyVStack(spacing: 9) {
+        LazyVStack(spacing: 12) {
             ForEach(visibleEntries) { item in
                 libraryButton(item, source: source, grid: false)
             }
@@ -595,8 +586,8 @@ private struct DriveDirectoryPage: View {
                             .font(.system(size: 32, weight: .regular)).frame(width: 60, height: 62)
                     }
                     VStack(alignment: .leading, spacing: 7) {
-                        Text(title).font(.system(size: 24, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                        Text(info).font(.system(size: 17)).foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
+                        Text(title).font(.system(size: 26, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        Text(info).font(.system(size: 18)).foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     if favorite { Image(systemName: "heart.fill").foregroundStyle(TVTokens.Color.accent) }
@@ -614,7 +605,7 @@ private struct DriveDirectoryPage: View {
                 .padding(.horizontal, 20).padding(.vertical, 14)
             }
         }
-        .buttonStyle(TVCardButtonStyle(cornerRadius: 18, fillColor: .white.opacity(0.04), focusedScale: grid ? 1.025 : 1))
+        .buttonStyle(TVCardButtonStyle(cornerRadius: 16, fillColor: TVTokens.Color.cardSurface, focusedScale: grid ? 1.025 : 1))
         .focused($highlightedPath, equals: item.path)
         .accessibilityIdentifier(item.path == visibleEntries.first?.path ? "browser.row" : "browser.entry")
         .id(item.path)

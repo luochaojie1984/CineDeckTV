@@ -32,7 +32,7 @@ public struct SourceManagerView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(alignment: .center) {
-                    Text("文件源").font(TVTokens.Typography.pageTitle)
+                    StageCaption("文件源   ·   \(env.sources.count)")
                     Spacer()
                     Button {
                         editingConfig = nil
@@ -61,32 +61,37 @@ public struct SourceManagerView: View {
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
                     .focusSection()
                 } else {
-                    HStack(alignment: .top, spacing: 42) {
+                    HStack(alignment: .top, spacing: 28) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("媒体源").font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(.secondary).padding(.leading, 16)
                             ScrollView {
                                 LazyVStack(spacing: 10) {
                                     ForEach(env.sources) { item in
                                         Button { onOpenSource(item) } label: {
                                             HStack(spacing: 16) {
-                                                Image(systemName: item.kind == .smb ? "server.rack" : "globe")
-                                                Text(item.name).lineLimit(1)
-                                                Spacer(minLength: 8)
-                                                Image(systemName: "chevron.right").font(.system(size: 15))
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text(item.name).lineLimit(1)
+                                            Text("\(item.kind.displayName)   ·   \(item.host):\(String(item.port))")
+                                                .font(.system(size: 18)).foregroundStyle(TVTokens.Color.secondaryText)
+                                                .lineLimit(1).truncationMode(.middle)
+                                        }
+                                        Spacer(minLength: 8)
+                                        if inspectedID == item.id {
+                                            Image(systemName: "checkmark").foregroundStyle(TVTokens.Color.accent)
+                                        }
                                             }
                                             .font(.system(size: 24, weight: .medium))
                                             .padding(.horizontal, 22).padding(.vertical, 20)
                                         }
-                                        .buttonStyle(TVPlayerOptionButtonStyle(isSelected: inspectedID == item.id, cornerRadius: 16))
+                                .buttonStyle(TVCardButtonStyle(cornerRadius: 16,
+                                    fillColor: inspectedID == item.id ? TVTokens.Color.accent.opacity(0.13) : TVTokens.Color.cardSurface,
+                                    focusedScale: 1.01))
                                         .focused($sourceFocus, equals: item.id)
                                     }
                                 }.padding(10)
                             }
                         }
-                        .frame(width: 430, height: 534)
+                        .frame(width: 570, height: 674)
                         .focusSection()
-                        Divider().frame(height: 534)
                         if let current = env.sources.first(where: { $0.id == inspectedID }) ?? env.sources.first {
                         sourceCard(current)
                             .onExitCommand(perform: isModalPresented ? nil : { sourceFocus = current.id })
@@ -97,8 +102,8 @@ public struct SourceManagerView: View {
                     }
                 }
             }
-            .padding(.horizontal, 100)
-            .padding(.vertical, 32)
+            .padding(.horizontal, 88)
+            .padding(.vertical, 18)
         }
         .onAppear {
             inspectedID = inspectedID ?? env.sources.first?.id
@@ -170,14 +175,22 @@ public struct SourceManagerView: View {
                     Text(hasCred ? "已保存凭据" : (src.enableAnonymous ? "访客" : "未存密码"))
                         .font(.system(size: 18, weight: .medium))
                 }
-                Spacer()
-                Text(src.name).font(.system(size: 34, weight: .bold)).lineLimit(1)
-                Text("\(src.host):\(String(src.port))   ·   \(src.sharePath.isEmpty ? "/" : src.sharePath)")
-                    .lineLimit(1).truncationMode(.middle)
-                    .font(.system(size: 20, weight: .medium)).foregroundStyle(.white.opacity(0.78))
-            }
-            .padding(42).frame(height: 280)
-            .background(tint.opacity(0.045))
+                .foregroundStyle(TVTokens.Color.accent)
+                Text(src.name).font(.system(size: 43, weight: .bold)).lineLimit(2)
+                    .padding(.top, 14).padding(.bottom, 16)
+                Group {
+                    Text("主机地址    \(src.host)")
+                    Text("连接端口    \(String(src.port))")
+                    Text("共享路径    \(src.sharePath.isEmpty ? "/" : src.sharePath)")
+                        .lineLimit(2).truncationMode(.middle)
+                }
+                .font(.system(size: 23, weight: .medium)).foregroundStyle(TVTokens.Color.ivory)
+                Text("只读访问媒体。移除本机配置不会删除原文件。")
+                    .font(.system(size: 19)).foregroundStyle(TVTokens.Color.secondaryText)
+                    .padding(.top, 12)
+                Spacer(minLength: 0)
+            }.padding(38)
+            Divider().padding(.horizontal, 36)
 
             HStack(spacing: 10) {
                 Button {
@@ -218,7 +231,7 @@ public struct SourceManagerView: View {
                 Button(role: .destructive) {
                     pendingRemoval = src
                 } label: {
-                    Image(systemName: "trash")
+                    Label("移除配置", systemImage: "trash")
                         .font(.system(size: 19, weight: .semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
@@ -229,8 +242,8 @@ public struct SourceManagerView: View {
             .padding(24)
             .focusSection()
         }
-        .background(Color.white.opacity(0.065))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .frame(maxWidth: .infinity).frame(height: 674)
+        .background(StagePanel())
         .focusSection()
     }
 

@@ -55,14 +55,20 @@ public struct HomeSpotlightView: View {
     public var body: some View {
         ZStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 18) {
                     spotlight.focusSection()
-                    if shelf.count > 1 { recentSection.focusSection() }
-                    sourcesSection.focusSection()
+                    HStack(alignment: .top, spacing: 22) {
+                        if !shelf.isEmpty {
+                            recentSection.focusSection()
+                            sourcesSection.frame(width: 486).focusSection()
+                        } else {
+                            sourcesSection.focusSection()
+                        }
+                    }
                     if !bonjour.hosts.isEmpty || env.sources.isEmpty { bonjourSection.focusSection() }
                 }
-                .padding(.horizontal, 88)
-                .padding(.bottom, 74)
+                .padding(.horizontal, 90)
+                .padding(.top, 12).padding(.bottom, 52)
             }
         }
         .onChange(of: shelfFocus) { _, next in
@@ -112,30 +118,37 @@ public struct HomeSpotlightView: View {
         let title = record.map { TVTitleFormatter.cleanDisplayTitle($0.title) } ?? source?.name ?? "欢迎使用 CineDeck"
         let resume = env.settings.enableResumePlayback && (record?.position ?? 0) > 0
         let action = record != nil ? (resume ? "继续播放" : "播放") : (source == nil ? "连接服务器" : "浏览片库")
-        return VStack(alignment: .leading, spacing: 17) {
-            HStack(spacing: 18) {
-                Text("CINEDECK").tracking(5).font(.system(size: 21, weight: .medium, design: .serif))
-                Rectangle().frame(width: 41, height: 1)
-                Text("极简模式").font(.system(size: 18, weight: .medium)).tracking(2)
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                StageCaption("SCREENING STAGE   ·   " + (source?.name ?? "私人放映厅"))
                     .accessibilityIdentifier("mode.simple")
+                Spacer()
+                if let record {
+                    let ext = (record.path as NSString).pathExtension.uppercased()
+                    if !ext.isEmpty && ext.count <= 8 {
+                        Text(ext).font(.system(size: 18, weight: .semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                }
             }
-            .foregroundStyle(TVTokens.Color.accent)
             Text(title)
-                .font(.system(size: 65, weight: .semibold, design: .serif))
+                .font(.system(size: 59, weight: .bold))
                 .foregroundStyle(TVTokens.Color.ivory)
-                .lineLimit(2).minimumScaleFactor(0.58).truncationMode(.middle)
-                .frame(maxWidth: 1250, alignment: .leading)
-                .frame(height: 146, alignment: .leading)
+                .lineLimit(2).minimumScaleFactor(0.65).truncationMode(.middle)
+                .frame(maxWidth: 1450, alignment: .leading)
                 .contentTransition(.opacity)
             if let record, record.duration > 0 {
-                HStack(spacing: 22) {
-                    Text(formatClock(record.position))
-                    TVProgressBar(progress: record.progress, secondaryTint: TVTokens.Color.amber, height: 5)
-                        .frame(maxWidth: 460)
-                    Text(formatClock(record.duration))
-                }
-                .font(.system(size: 19, weight: .medium)).monospacedDigit()
-                .foregroundStyle(TVTokens.Color.secondaryText)
+                HStack(spacing: 18) {
+                    Text("还剩  " + formatClock(max(0, record.duration - record.position)))
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundStyle(TVTokens.Color.accent)
+                    TVProgressBar(progress: record.progress, tint: Color(stageHex: env.settings.scrubBarColorHex),
+                                  secondaryTint: Color(stageHex: env.settings.scrubBarColorHex), height: 6)
+                        .frame(width: 420)
+                    Text(formatClock(record.position) + "   /   " + formatClock(record.duration))
+                        .font(.system(size: 19, weight: .medium)).foregroundStyle(TVTokens.Color.secondaryText)
+                }.monospacedDigit()
             }
             HStack(spacing: 24) {
                 Button {
@@ -177,51 +190,37 @@ public struct HomeSpotlightView: View {
             .padding(.top, 7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 382)
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 48)
+        .frame(height: 534)
+        .background(StagePanel(radius: 21))
     }
 
     private var sourcesSection: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack {
-                Text("我的存储").font(TVTokens.Typography.sectionTitle)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                StageCaption("我的存储")
                 Spacer()
-                if env.settings.enableMetadataDisplay {
-                    Text("读取共享目录里的 NFO 与封面，不影响影院模式")
-                        .font(.system(size: 19)).foregroundStyle(TVTokens.Color.secondaryText).lineLimit(1)
-                }
                 metadataToggleButton
-            }
-            .padding(.horizontal, 14)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 24) {
-                    ForEach(env.sources) { source in
-                    Button { onOpenSource(source) } label: {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Image(systemName: source.kind == .smb ? "externaldrive.connected.to.line.below.fill" : "globe")
-                                    .font(.system(size: 27, weight: .medium))
-                                    .foregroundStyle(TVTokens.Color.accent)
-                            Spacer()
-                            Text(source.name).font(.system(size: 27, weight: .semibold)).lineLimit(1)
-                            Text("\(source.kind.displayName)   ·   \(source.host)")
-                                .font(.system(size: 18)).lineLimit(1).foregroundStyle(.white.opacity(0.78))
-                        }
-                        .padding(24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 162)
+            }.frame(height: 46)
+            ForEach(env.sources) { source in
+                Button { onOpenSource(source) } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(source.name).font(.system(size: 23, weight: .semibold)).lineLimit(1)
+                        Text("\(source.kind.displayName)   ·   \(source.host)  \(source.sharePath)")
+                            .font(.system(size: 17)).foregroundStyle(TVTokens.Color.secondaryText)
+                            .lineLimit(1).truncationMode(.middle)
                     }
-                    .buttonStyle(TVCardButtonStyle(cornerRadius: 17))
+                    .padding(.horizontal, 20)
+                    .frame(maxWidth: .infinity, alignment: .leading).frame(height: 86)
                 }
-                Button { onOpenSourcesManager() } label: {
-                    VStack(spacing: 16) {
-                        Image(systemName: "plus").font(.system(size: 33, weight: .light))
-                        Text("添加服务器").font(.system(size: 22, weight: .medium))
-                    }
-                        .frame(maxWidth: .infinity).frame(height: 162)
-                }
-                .buttonStyle(TVCardButtonStyle(cornerRadius: 17))
+                .buttonStyle(TVCardButtonStyle(cornerRadius: 16, focusedScale: 1.015))
             }
-            .padding(.horizontal, 14)
+            Button { onOpenSourcesManager() } label: {
+                Label("添加服务器", systemImage: "plus").font(TVTokens.Typography.button)
+                    .frame(maxWidth: .infinity).frame(height: 68)
+            }.buttonStyle(TVCardButtonStyle(cornerRadius: 16, focusedScale: 1.015))
         }
+        .padding(.horizontal, 7)
     }
 
     private var metadataToggleButton: some View {
@@ -305,19 +304,14 @@ public struct HomeSpotlightView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("最近播放").font(TVTokens.Typography.sectionTitle)
-                .padding(.leading, 18)
+            StageCaption("最近播放   ·   \(shelf.count)").frame(height: 46).padding(.leading, 10)
             ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 24) {
+                    LazyHStack(spacing: 16) {
                     ForEach(shelf) { record in
                         Button { playFromShelf(record) } label: {
-                            Text(TVTitleFormatter.cleanDisplayTitle(record.title))
-                                .font(.system(size: 25, weight: .medium))
-                                .lineLimit(2).truncationMode(.middle)
-                                .multilineTextAlignment(.leading)
-                                .frame(width: 340, height: 76, alignment: .leading)
-                                .padding(.horizontal, 24).padding(.vertical, 14)
+                                ScreeningTile(record: record, compact: true)
+                                    .containerRelativeFrame(.horizontal, count: 4, span: 1, spacing: 16)
                         }
                         .buttonStyle(TVCardButtonStyle(cornerRadius: 20, focusedScale: 1.035))
                         .accessibilityIdentifier("home.recent")
@@ -331,8 +325,10 @@ public struct HomeSpotlightView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 18).padding(.vertical, 21)
+                    .padding(.vertical, 12)
             }
+                .contentMargins(.horizontal, 10, for: .scrollContent)
+                .frame(height: 204)
             .onChange(of: env.playerClosed) { _, _ in
                 guard let id = returningShelf else { return }
                 proxy.scrollTo(id, anchor: .leading)

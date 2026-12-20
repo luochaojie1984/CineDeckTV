@@ -57,42 +57,50 @@ public struct AppSettingsView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("设置").font(TVTokens.Typography.pageTitle)
-                Spacer()
-                Image(systemName: "moon.stars").foregroundStyle(TVTokens.Color.accent)
-                Text("CINEDECK    /    0.9.6")
-                    .font(.system(size: 18, weight: .semibold)).tracking(3)
-                    .foregroundStyle(TVTokens.Color.tertiaryText)
-            }
-            HStack(spacing: 18) {
+        HStack(alignment: .top, spacing: 28) {
+            VStack(alignment: .leading, spacing: 14) {
+                StageCaption("全局设置").padding(.leading, 10)
                 ForEach(SettingsCategory.allCases) { category in
                     Button { selectedCategory = category } label: {
-                        Label(category.title, systemImage: category.icon)
-                            .font(.system(size: 25, weight: .semibold)).lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 19)
+                        HStack {
+                            Label(category.title, systemImage: category.icon)
+                                .font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                            Spacer()
+                            if selectedCategory == category {
+                                Circle().fill(TVTokens.Color.accent).frame(width: 10, height: 10)
+                            }
+                        }
+                        .padding(.horizontal, 22).frame(height: 76)
                     }
-                    .buttonStyle(TVPlayerOptionButtonStyle(isSelected: selectedCategory == category,
-                                                           accentTint: TVTokens.Color.accent, cornerRadius: 22))
+                    .buttonStyle(TVCardButtonStyle(cornerRadius: 15,
+                        fillColor: selectedCategory == category ? TVTokens.Color.accent.opacity(0.14) : TVTokens.Color.cardSurface,
+                        focusedScale: 1.015))
                     .focused($categoryFocus, equals: category)
                     .accessibilityIdentifier("settings.category")
                 }
+                Spacer()
+                Text("CINEDECK  ·  " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
+                    .font(.system(size: 17, weight: .medium)).tracking(2)
+                    .foregroundStyle(TVTokens.Color.tertiaryText)
             }
+            .frame(width: 470)
             .focusSection()
+            .onChange(of: categoryFocus) { _, category in
+                if let category { selectedCategory = category }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     categoryDetailContent
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(29)
             }
             .id(selectedCategory)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(StagePanel())
             .focusSection()
         }
-        .padding(.horizontal, 100)
-        .padding(.top, 30)
-        .padding(.bottom, 30)
+        .padding(.horizontal, 90)
+        .padding(.vertical, 20)
         .onExitCommand {
             if categoryFocus == nil { categoryFocus = selectedCategory }
             else { onBack() }
@@ -106,7 +114,7 @@ public struct AppSettingsView: View {
             settingCard(title: "播放内核", subtitle: "默认 KSPlayer，MPV 可单独选择；播放时可保留进度切换。") {
                 gridChoices(
                     items: AppSettings.EnginePreference.allCases.map { ($0, $0.displayName) },
-                    columns: 2,
+                    columns: 3,
                     selected: env.settings.enginePreference,
                     tint: TVTokens.Color.accent
                 ) { value in
@@ -317,16 +325,15 @@ public struct AppSettingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.system(size: 23, weight: .semibold)).foregroundStyle(TVTokens.Color.accent)
                 Text(subtitle)
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(TVTokens.Color.secondaryText)
             }
             content()
         }
-        .padding(26)
+        .padding(.horizontal, 7).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .tvGlassSurface(cornerRadius: TVTokens.Radius.panel, clear: false)
         .focusSection()
     }
 
@@ -354,11 +361,11 @@ public struct AppSettingsView: View {
                                 .minimumScaleFactor(0.86)
                         }
                         .padding(.horizontal, 16)
-                        .padding(.vertical, 20)
+                    .padding(.vertical, 15)
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(TVPlayerOptionButtonStyle(isSelected: isSelected,
-                                                          accentTint: tint, cornerRadius: 18))
+                                                      accentTint: tint, cornerRadius: 48))
                 }
             }
         }

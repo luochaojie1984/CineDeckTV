@@ -38,9 +38,8 @@ public struct HistoryView: View {
             VStack(alignment: .leading, spacing: 26) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(favorites ? "我的收藏" : "观看历史")
-                            .font(TVTokens.Typography.pageTitle)
-                        Text(favorites ? "长按影片可取消收藏" : "按时间排列 · \(records.count) 条记录")
+                        StageCaption(favorites ? "FAVORITES   ·   我的收藏" : "WATCH HISTORY   ·   观看历史")
+                        Text(favorites ? "\(records.count) 项   ·   长按影片可取消收藏" : "按时间排列   ·   \(records.count) 条记录")
                             .font(TVTokens.Typography.secondary)
                             .foregroundStyle(TVTokens.Color.secondaryText)
                     }
@@ -76,16 +75,12 @@ public struct HistoryView: View {
                     .padding(60)
                     .tvGlassSurface(cornerRadius: TVTokens.Radius.panel)
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 2), spacing: 28) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 3), spacing: 22) {
                         ForEach(records) { record in
                             Button { play(record) } label: {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ScreeningTile(record: record)
-                                    Text(record.duration > 0 ? "\(formatClock(record.position))   /   \(formatClock(record.duration))" : "未观看")
-                                    .font(.system(size: 18)).monospacedDigit()
-                                    .foregroundStyle(TVTokens.Color.secondaryText)
-                                    .padding(.leading, 22).padding(.bottom, 18)
-                            }
+                                    ScreeningTile(record: record,
+                                                  detail: env.sources.first { $0.id == record.sourceID }?.name ?? "文件源不可用",
+                                                  favorite: favorites)
                         }
                         .buttonStyle(TVCardButtonStyle(cornerRadius: 21, fillColor: TVTokens.Color.cardSurface, focusedScale: 1.02))
                             .focused($rowFocus, equals: record.id)
@@ -94,7 +89,19 @@ public struct HistoryView: View {
                             .onPlayPauseCommand { play(record) }
                             .contextMenu {
                                 Button(env.isFavorite(source: record.sourceID, path: record.path) ? "取消收藏" : "加入收藏") {
-                                    env.toggleFavorite(record)
+                                        let previous = records
+                                        env.toggleFavorite(record)
+                                        if favorites, let index = previous.firstIndex(where: { $0.id == record.id }) {
+                                            let remaining = records
+                                            if !remaining.isEmpty {
+                                                let target = remaining[min(index, remaining.count - 1)].id
+                                                proxy.scrollTo(target, anchor: .center)
+                                                Task { @MainActor in
+                                                    await Task.yield()
+                                                    if records.contains(where: { $0.id == target }) { rowFocus = target }
+                                                }
+                                            }
+                                        }
                                 }
                             }
                     }
@@ -104,8 +111,8 @@ public struct HistoryView: View {
                     .focusSection()
                 }
             }
-            .padding(.horizontal, 100)
-            .padding(.vertical, 32)
+                .padding(.horizontal, 82)
+                .padding(.vertical, 20)
         }
         .onChange(of: env.playerClosed) { _, _ in
             guard let id = returningID, records.contains(where: { $0.id == id }) else { return }
@@ -125,12 +132,4 @@ public struct HistoryView: View {
         }
     }
 
-    private func formatClock(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
-        let total = Int(seconds)
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
-    }
 }
