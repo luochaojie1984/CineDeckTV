@@ -66,6 +66,11 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
     private var isMutedState = false
     private var userPaused = false
     private var isSeeking = false
+    private var seekSerial: UInt64 = 0
+    private func invalidateSeek() {
+        seekSerial &+= 1
+        isSeeking = false
+    }
     private var loadGeneration: UInt64 = 0
     private var didReportPrepared = false
 
@@ -144,6 +149,8 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
     }
 
     public func play() {
+        invalidateSeek()
+        activeOptions?.isSeekedAutoPlay = true
         userPaused = false
         isPlaying = true
         playerLayer?.play()
@@ -151,6 +158,8 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
     }
 
     public func pause() {
+        invalidateSeek()
+        activeOptions?.isSeekedAutoPlay = false
         userPaused = true
         isPlaying = false
         playerLayer?.pause()
@@ -158,6 +167,7 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
     }
 
     public func seek(to time: TimeInterval, accurate: Bool) {
+        invalidateSeek()
         guard let layer = playerLayer else { return }
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
         let autoPlay = !userPaused
@@ -170,13 +180,15 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
     public func seekAsync(to time: TimeInterval, accurate: Bool, autoPlay: Bool) async {
         guard let layer = playerLayer else { return }
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
+        seekSerial &+= 1
+        let serial = seekSerial
         isSeeking = true
-        defer { isSeeking = false }
+        defer { if seekSerial == serial { isSeeking = false } }
         userPaused = !autoPlay
         activeOptions?.isAccurateSeek = accurate
         activeOptions?.isSeekedAutoPlay = autoPlay
         await performGuardedSeek(layer: layer, time: clamped, autoPlay: autoPlay, timeoutNs: 2_000_000_000)
-        guard self.playerLayer === layer else { return }
+        guard !Task.isCancelled, seekSerial == serial, self.playerLayer === layer else { return }
         if autoPlay {
             layer.play()
             isPlaying = true
@@ -191,12 +203,15 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
 
     public func seekToKeyframePreview(at time: TimeInterval) async -> TimeInterval {
         guard let layer = playerLayer else { return time }
+        seekSerial &+= 1
+        let serial = seekSerial
         isSeeking = true
-        defer { isSeeking = false }
+        defer { if seekSerial == serial { isSeeking = false } }
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
         activeOptions?.isAccurateSeek = false
         activeOptions?.isSeekedAutoPlay = false
         await performGuardedSeek(layer: layer, time: clamped, autoPlay: false, timeoutNs: 450_000_000)
+        guard !Task.isCancelled, seekSerial == serial, self.playerLayer === layer else { return .nan }
         let actual = currentTime
         return (actual.isFinite && actual >= 0) ? actual : clamped
     }
@@ -341,6 +356,8 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
     }
 
     public func shutdown() {
+        invalidateSeek()
+        isMutedState = false
         loadGeneration &+= 1
         prepareTask?.cancel()
         prepareTask = nil
@@ -423,13 +440,23 @@ public final class KSEngineAdapter: NSObject, PlayerEngine, KSPlayerLayerDelegat
                 let target = duration > 0 ? min(max(0, resumeAt), max(0, duration - 0.5)) : max(0, resumeAt)
                 Task { @MainActor [weak self] in
                     guard let self, self.loadGeneration == gen, self.playerLayer === layer else { return }
+                    self.seekSerial &+= 1
+                    let serial = self.seekSerial
                     self.isSeeking = true
-                    defer { self.isSeeking = false }
+                    defer { if self.seekSerial == serial { self.isSeeking = false } }
                     let wantPlay = !self.userPaused
                     self.activeOptions?.isAccurateSeek = false
                     self.activeOptions?.isSeekedAutoPlay = wantPlay
                     await self.performGuardedSeek(layer: layer, time: target, autoPlay: wantPlay, timeoutNs: 2_500_000_000)
                     guard self.loadGeneration == gen, self.playerLayer === layer else { return }
+                    if self.seekSerial != serial {
+                        if !self.didReportPrepared {
+                            self.didReportPrepared = true
+                            self.onPrepared?()
+                            self.onFirstFrameRendered?()
+                        }
+                        return
+                    }
                     self.updateMountedView()
                     if !self.userPaused {
                         layer.play()

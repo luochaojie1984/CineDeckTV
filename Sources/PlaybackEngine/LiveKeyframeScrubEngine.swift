@@ -804,6 +804,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         guard currentGeneration() == generation, !isClosed, let activeDecoder = decoder else { return nil }
 
         let seekResult = ctx.performSeek(time: max(0, seekTime), flags: flags, streamIndex: vTrack.trackID)
+        guard currentGeneration() == generation, !isClosed else { return nil }
         if seekResult < 0 {
             let fallbackSeek = ctx.performSeek(time: max(0, seekTime), flags: flags, streamIndex: -1)
             if fallbackSeek < 0 { return nil }
@@ -821,6 +822,7 @@ public final class LiveKeyframeScrubEngine: @unchecked Sendable {
         while totalPackets < 240 && videoPacketsFed < 32 && decodedFrame == nil {
             if currentGeneration() != generation || isClosed { return nil }
             guard let packet = ctx.read() else { break }
+            guard currentGeneration() == generation, !isClosed else { return nil }
             totalPackets += 1
 
             guard let pktTrack = packet.assetTrack,

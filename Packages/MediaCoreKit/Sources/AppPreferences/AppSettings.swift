@@ -129,7 +129,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             switch self {
             case .fine: return 2.15
             case .standard: return 2.25
-            case .turbo: return 2.40
+            case .turbo: return 6.0
             }
         }
         public var ceiling: Double {

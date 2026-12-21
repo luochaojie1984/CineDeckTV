@@ -4,6 +4,52 @@ import Foundation
 
 @Suite("ScrubMath")
 struct ScrubMathTests {
+    @Test func holdRateUnderJitter() {
+        let m = ScrubMath(profile: .turbo, duration: 7200)
+        for forward in [true, false] {
+            let sign = forward ? 1.0 : -1.0
+            let start = m.holdSample(anchor: 3600, seconds: 1.82, forward: forward)
+            #expect(start.rate == 240)
+            var previous = start.targetTime
+            for t in [1.84, 1.90, 2.22, 2.67, 3.65, 3.66, 5.82] {
+                let tick = m.holdSample(anchor: 3600, seconds: t, forward: forward)
+                #expect((tick.targetTime - previous) * sign > 0)
+                #expect(abs((tick.targetTime - start.targetTime) * sign - (t - 1.82) * 240) < 0.00001)
+                previous = tick.targetTime
+            }
+        }
+    }
+
+    @Test func releaseAndReentry() {
+        var s = ScrubSession()
+        s.begin(playing: true, rate: 1.25)
+        let stale = s.release(at: 35)
+        #expect(s.landing == 35)
+        s.begin(playing: false, rate: 3)
+        #expect(s.resume && s.rate == 1.25)
+        let latest = s.release(at: 22)
+        let oldFinished = s.finish(stale)
+        #expect(!oldFinished && s.landing == 22)
+        let done = s.finish(latest)
+        #expect(done && !s.active && s.landing == nil)
+        let duplicate = s.finish(latest)
+        #expect(!duplicate)
+    }
+
+    @Test func intentAndDirection() {
+        var s = ScrubSession()
+        s.begin(playing: false, rate: 1.5)
+        let t = s.release(at: 0)
+        #expect(!s.resume && s.rate == 1.5)
+        s.reset()
+        let stale = s.finish(t)
+        #expect(!stale)
+        let m = ScrubMath(profile: .turbo, duration: 100)
+        #expect(m.holdSample(anchor: 95, seconds: 10, forward: true).targetTime == 100)
+        #expect(m.holdSample(anchor: 5, seconds: 10, forward: false).targetTime == 0)
+        #expect(m.holdSample(anchor: 50, seconds: .nan, forward: false).targetTime == 50)
+        #expect(m.holdSample(anchor: 50, seconds: 0, forward: true).rate == 10)
+    }
     @Test func classicPreviewTracksFramesBothDirections() {
         let math = ScrubMath(profile: .turbo, duration: 7200)
         let rate = math.rate(after: 6)

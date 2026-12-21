@@ -59,7 +59,11 @@ public struct PlayerScreenView: View {
     @State private var isRecoveringForeground = false
     @State private var resumePositionAfterBackground: Double = 0
     @State private var didDismiss = false
-    @State private var wasPlayingBeforeScrub = true
+    @State private var scrubSession = ScrubSession()
+    @State private var landingTask: Task<Void, Never>?
+    private var wasPlayingBeforeScrub: Bool { scrubSession.resume }
+    private var isCommittingScrub: Bool { scrubSession.landing != nil }
+    private var scrubEpoch: UInt64 { scrubSession.epoch }
     @State private var isFastPlaying = false
     @State private var fastPlayAnchorTime: Double = 0
     @State private var fastPlayStartWallTime: CFTimeInterval = 0
@@ -89,8 +93,6 @@ public struct PlayerScreenView: View {
     @State private var subtitleStyle = SubtitleStyleConfig()
     @State private var bottomDockHeight: CGFloat = 0
     @State private var didScheduleScrubWarmup = false
-    @State private var isCommittingScrub = false
-    @State private var scrubEpoch: UInt64 = 0
     @State private var touchpadAccumulatedSeconds: Double = 0
     @State private var resumePlayingAfterBackground = true
     @State private var playbackTicket = UUID()
@@ -254,7 +256,8 @@ public struct PlayerScreenView: View {
                 },
                 onInteractionCancelled: {
                     guard !previewOpenHUD, !didDismiss else { return }
-                    if scrub.isScrubbing || isFastPlaying { handlePlayerMenuBack() }
+                    if isFastPlaying { endScrub() }
+                    else if scrub.isScrubbing { commitActiveScrub() }
                 }
             )
             .frame(width: 1, height: 1)
@@ -498,12 +501,7 @@ public struct PlayerScreenView: View {
             showFilm = false
             nextEpisodeTimerTask?.cancel()
             nextEpisodeCountdown = nil
-            if isFastPlaying { endScrub() }
-            if scrub.isScrubbing {
-                scrubEpoch &+= 1
-                scrub.cancelAll()
-                scrubFramePresenter.clear()
-            }
+            resetScrubTransport()
             hideTransport()
         }
         .onChange(of: coordinator.lastError) { _, newError in
@@ -521,19 +519,9 @@ public struct PlayerScreenView: View {
                 if showFilm { resumePlayingAfterBackground = filmWasPlaying; showFilm = false }
                 nextEpisodeTimerTask?.cancel()
                 nextEpisodeCountdown = nil
-                scrubEpoch &+= 1
-                isCommittingScrub = false
                 playbackTicket = UUID()
-                scrubEngine.cancelPending()
-                scrubModeTask?.cancel()
-                resumePositionAfterBackground = scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime
-                if isFastPlaying {
-                    isFastPlaying = false
-                    coordinator.setMuted(false)
-                    coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
-                }
-                scrub.cancelAll()
-                scrubFramePresenter.clear()
+                resumePositionAfterBackground = scrubSession.landing ?? (scrub.isScrubbing ? scrub.synchronizedDisplayTime : coordinator.currentTime)
+                resetScrubTransport()
                 coordinator.pause()
                 saveCurrentProgress(positionOverride: resumePositionAfterBackground)
                 needsForegroundRecovery = true
@@ -542,8 +530,10 @@ public struct PlayerScreenView: View {
                     needsForegroundRecovery = false
                     Task { await recoverAfterForeground() }
                 }
-            default:
-                break
+            case .inactive:
+                if isFastPlaying { endScrub() }
+                else if scrub.isScrubbing { commitActiveScrub() }
+            @unknown default: break
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: AppEnvironment.appDidReturnToForegroundNotification)) { _ in
@@ -553,12 +543,10 @@ public struct PlayerScreenView: View {
         }
         .onDisappear {
             didDismiss = true
-            scrubEpoch &+= 1
+            resetScrubTransport()
             UIApplication.shared.isIdleTimerDisabled = false
             scrubPrepareTask?.cancel()
             scrubPrepareTask = nil
-            scrub.cancelAll()
-            scrubFramePresenter.clear()
             teardownTasks()
             saveCurrentProgress()
             coordinator.shutdown()
@@ -617,11 +605,7 @@ public struct PlayerScreenView: View {
         isRecoveringForeground = true
         defer { isRecoveringForeground = false }
 
-        if isFastPlaying {
-            isFastPlaying = false
-            coordinator.setMuted(false)
-            coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
-        }
+        resetScrubTransport()
         scrubPrepareTask?.cancel()
         scrubPrepareTask = nil
         scrub.cancelAll()
@@ -659,10 +643,7 @@ public struct PlayerScreenView: View {
         nextEpisodeTimerTask = nil
         nextEpisodeCountdown = nil
         historySaveTask?.cancel()
-        scrubModeTask?.cancel()
-        scrubEpoch &+= 1
-        isCommittingScrub = false
-        scrub.cancelAll()
+        resetScrubTransport()
         nextEpisodeEntry = nil
         currentEntry = item
         clearExternalSelection()
@@ -828,6 +809,35 @@ public struct PlayerScreenView: View {
             appendSmokeStatus("preview-frame target=\(target) pts=\(frame.actualTime) ms=\(Int(1000 * (CACurrentMediaTime() - start)))")
         }
         await probe.close()
+        // Exercise the real main-actor controller with a deliberately slow preview source.
+        // This checks scheduling and release, not hardware or network throughput.
+        let control = MXScrubController()
+        for forward in [true, false] {
+            let t0 = CACurrentMediaTime()
+            control.beginHold(direction: forward ? .forward : .backward, currentTime: 3600,
+                              duration: 7200, profile: .turbo) { target in
+                try? await Task.sleep(nanoseconds: 185_000_000)
+                return target
+            }
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            let elapsed = CACurrentMediaTime() - t0
+            let ideal = ScrubMath(profile: .turbo, duration: 7200)
+                .holdSample(anchor: 3600, seconds: elapsed, forward: forward)
+            let position = control.targetTime
+            let shown = control.displayedFrameTime
+            let speed = control.requestedSpeed
+            var landings: [Double] = []
+            control.commitHold { landings.append($0) }
+            control.commitHold { landings.append($0) }
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard !control.isScrubbing, control.targetTime == position, control.displayedFrameTime == shown,
+                  landings == [shown], speed == 240, abs(position - ideal.targetTime) < 50,
+                  (forward ? shown > 3600 : shown < 3600) else {
+                appendSmokeStatus("hold-guard-failed")
+                return
+            }
+            appendSmokeStatus("hold-clock-ok forward=\(forward) cap=\(speed) released=\(shown)")
+        }
         appendSmokeStatus("preview-original-ok")
     }
     #endif
@@ -1116,7 +1126,7 @@ public struct PlayerScreenView: View {
 
     private func handlePlaybackEnded(currentItem: VFSEntry) async {
         guard currentItem.path == activeEntry.path, !didDismiss, !needsForegroundRecovery,
-              nextEpisodeCountdown == nil else { return }
+              !scrub.isScrubbing, !isCommittingScrub, nextEpisodeCountdown == nil else { return }
         saveCurrentProgress()
         guard allowAutoNext, env.settings.autoPlayNextEpisode, let next = nextEpisodeEntry else {
             dismissPlayer()
@@ -1172,18 +1182,38 @@ public struct PlayerScreenView: View {
         scrub.updateTouchpadPan(deltaFromOrigin: touchpadAccumulatedSeconds)
     }
 
+    private func resetScrubTransport() {
+        landingTask?.cancel()
+        landingTask = nil
+        scrubModeTask?.cancel()
+        scrubEngine.cancelPending()
+        if scrubSession.active || isFastPlaying || scrub.isScrubbing {
+            coordinator.pause()
+            coordinator.setPlaybackRate(scrubSession.rate)
+            coordinator.setMuted(false)
+            proxy?.setScrubMode(false)
+            let cache = streamCache
+            scrubModeTask = Task { if !Task.isCancelled { await cache?.setScrubMode(false) } }
+        }
+        isFastPlaying = false
+        scrubSession.reset()
+        scrub.cancelAll()
+        scrubFramePresenter.clear()
+    }
+
     private func enterScrubStateIfNeeded() {
         guard !scrub.isScrubbing else { return }
-        if !isCommittingScrub {
-            wasPlayingBeforeScrub = coordinator.isPlaying
-        }
-        isCommittingScrub = false
-        scrubEpoch &+= 1
+        if isFastPlaying { endScrub() }
+        landingTask?.cancel()
+        landingTask = nil
+        scrubSession.begin(playing: coordinator.isPlaying, rate: coordinator.currentPlaybackRate)
         scrubFramePresenter.beginScrubSession()
         previewWasBackward = nil
         scrubEngine.resetTracking()
+        // The primary player is paused. Independent keyframe preview has no audio.
+        // Do not leave a sticky mute in the engine while waiting for a network seek.
         coordinator.pause()
-        coordinator.setMuted(true)
+        coordinator.setMuted(false)
         proxy?.setScrubMode(true)
         let cache = streamCache
         scrubModeTask?.cancel()
@@ -1226,39 +1256,44 @@ public struct PlayerScreenView: View {
         let time = await coordinator.seekToKeyframePreview(at: target)
         guard epoch == scrubEpoch, !Task.isCancelled, backward == scrub.movingBackward,
               scrub.shouldPresent(target) else { return .nan }
+        guard time.isFinite else { return .nan }
         scrubFramePresenter.clear()
         scrubFramePresenter.beginScrubSession()
         return time
     }
 
-    private func exitScrubStateAndSeek(to finalTarget: TimeInterval, accurate: Bool) async {
-        isCommittingScrub = true
-        let epoch = scrubEpoch
-        let shouldResume = wasPlayingBeforeScrub
+    private func exitScrubStateAndSeek(to finalTarget: TimeInterval, accurate: Bool) {
+        guard !didDismiss, scrubSession.active else { return }
+        let ticket = scrubSession.release(at: finalTarget)
+        let shouldResume = scrubSession.resume
+        let rate = scrubSession.rate
         scrubFramePresenter.stopAcceptingFrames()
         scrubEngine.cancelPending()
-        await scrubModeTask?.value
-        guard epoch == scrubEpoch, !didDismiss else { return }
-        await streamCache?.setScrubMode(false)
-        guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
-        proxy?.setScrubMode(false)
-        await coordinator.seekAndWait(to: finalTarget, accurate: accurate, resumePlaying: shouldResume)
-        guard !didDismiss, epoch == scrubEpoch, !scrub.isScrubbing else { return }
+        coordinator.pause()
         coordinator.setMuted(false)
-        await Task.yield()
-        if scrubEpoch == epoch && !scrub.isScrubbing {
+        proxy?.setScrubMode(false)
+        landingTask?.cancel()
+        landingTask = Task { @MainActor in
+            await scrubModeTask?.value
+            guard !Task.isCancelled, ticket == scrubEpoch, !didDismiss else { return }
+            await streamCache?.setScrubMode(false)
+            guard !Task.isCancelled, !didDismiss, ticket == scrubEpoch, !scrub.isScrubbing else { return }
+            await coordinator.seekAndWait(to: finalTarget, accurate: accurate, resumePlaying: shouldResume, restoringRate: rate)
+            guard !Task.isCancelled, !didDismiss, !scrub.isScrubbing, scrubSession.finish(ticket) else { return }
+            coordinator.setMuted(false)
             scrubFramePresenter.clear()
-            isCommittingScrub = false
+            landingTask = nil
         }
     }
 
     private func handleShortPress(forward: Bool) {
         let dur = max(1, coordinator.duration > 0 ? coordinator.duration : 7200)
+        let origin = scrubSession.landing ?? coordinator.currentTime
         enterScrubStateIfNeeded()
         if env.settings.shortPressSeekBehavior == .multiStageShuttle {
             let result = scrub.stepShuttle(
                 direction: forward ? .forward : .backward,
-                currentTime: coordinator.currentTime,
+                currentTime: origin,
                 duration: dur,
                 onPreviewFrame: { target in
                     await previewScrubFrame(at: target)
@@ -1271,36 +1306,38 @@ public struct PlayerScreenView: View {
             scrub.triggerShortStep(
                 direction: forward ? .forward : .backward,
                 stepSeconds: env.settings.shortSeekSeconds,
-                currentTime: coordinator.currentTime,
+                currentTime: origin,
                 duration: dur,
                 onPreviewFrame: { target in
                     await previewScrubFrame(at: target)
                 },
                 onCommit: { finalTarget in
-                    await exitScrubStateAndSeek(to: finalTarget, accurate: true)
+                    exitScrubStateAndSeek(to: finalTarget, accurate: true)
                 }
             )
         }
     }
 
     private func startScrub(forward: Bool) {
-        if env.settings.longPressSeekMode == .continuousFastPlay && forward && !scrub.isScrubbing {
-            wasPlayingBeforeScrub = coordinator.isPlaying
+        if isFastPlaying { endScrub() }
+        if env.settings.longPressSeekMode == .continuousFastPlay && forward && !scrub.isScrubbing && !isCommittingScrub {
+            scrubSession.begin(playing: coordinator.isPlaying, rate: coordinator.currentPlaybackRate)
             fastPlayAnchorTime = coordinator.currentTime
             fastPlayStartWallTime = CACurrentMediaTime()
             fastPlayMeasuredRate = 3.0
             isFastPlaying = true
             coordinator.setMuted(true)
-            coordinator.setPlaybackRate(3.0)
+            coordinator.applyTemporaryRate(3.0)
             coordinator.play()
             return
         }
 
         let dur = max(1, coordinator.duration > 0 ? coordinator.duration : 7200)
+        let origin = scrubSession.landing ?? coordinator.currentTime
         enterScrubStateIfNeeded()
         scrub.beginHold(
             direction: forward ? .forward : .backward,
-            currentTime: coordinator.currentTime,
+            currentTime: origin,
             duration: dur,
             profile: mapProfile(env.settings.scrubMode),
             onPreviewFrame: { target in
@@ -1312,22 +1349,25 @@ public struct PlayerScreenView: View {
     private func endScrub() {
         if isFastPlaying {
             isFastPlaying = false
+            coordinator.pause()
+            coordinator.setPlaybackRate(scrubSession.rate)
             coordinator.setMuted(false)
-            coordinator.setPlaybackRate(individual?.rate ?? env.settings.playbackRate)
-            if !wasPlayingBeforeScrub { coordinator.pause() }
+            if wasPlayingBeforeScrub { coordinator.play() }
+            scrubSession.reset()
             return
         }
         guard scrub.isScrubbing else { return }
         scrub.commitHold { finalTarget in
-            await exitScrubStateAndSeek(to: finalTarget, accurate: true)
+            exitScrubStateAndSeek(to: finalTarget, accurate: true)
         }
     }
 
     private func beginTouchpadScrub() {
         let dur = max(1, coordinator.duration > 0 ? coordinator.duration : 7200)
+        let origin = scrubSession.landing ?? coordinator.currentTime
         enterScrubStateIfNeeded()
         scrub.beginTouchpadPan(
-            currentTime: coordinator.currentTime,
+            currentTime: origin,
             duration: dur,
             onPreviewFrame: { target in
                 await previewScrubFrame(at: target)
@@ -1337,13 +1377,13 @@ public struct PlayerScreenView: View {
 
     private func endTouchpadScrub() {
         scrub.commitTouchpadPan { finalTarget in
-            await exitScrubStateAndSeek(to: finalTarget, accurate: true)
+            exitScrubStateAndSeek(to: finalTarget, accurate: true)
         }
     }
 
     private func commitActiveScrub() {
         scrub.commit(keepBarBriefly: false) { finalTarget in
-            await exitScrubStateAndSeek(to: finalTarget, accurate: true)
+            exitScrubStateAndSeek(to: finalTarget, accurate: true)
         }
     }
 
@@ -1463,11 +1503,7 @@ public struct PlayerScreenView: View {
         } else if scrub.isScrubbing {
             let anchor = scrub.originTime
             scrub.cancelAll()
-            let epoch = scrubEpoch
-            Task { @MainActor in
-                guard epoch == scrubEpoch, !didDismiss else { return }
-                await exitScrubStateAndSeek(to: anchor, accurate: true)
-            }
+            exitScrubStateAndSeek(to: anchor, accurate: true)
         } else if activeDrawer != nil {
             closeDrawer()
         } else if showHUD {
@@ -1483,8 +1519,7 @@ public struct PlayerScreenView: View {
         didDismiss = true
         scrubPrepareTask?.cancel()
         scrubPrepareTask = nil
-        scrub.cancelAll()
-        scrubFramePresenter.clear()
+        resetScrubTransport()
         teardownTasks()
         saveCurrentProgress()
         coordinator.shutdown()
@@ -1528,7 +1563,7 @@ public struct PlayerScreenView: View {
         return VStack {
             Spacer()
             if showTechStats && !isFastPlaying && !previewOpenHUD {
-                Text("\(scrub.previewFPS) 帧/秒 · \(scrub.previewLatencyMS) ms  ·  返回键取消")
+                Text("实测 \(Int(scrub.actualVisualSpeed.rounded()))× · \(scrub.previewFPS) 帧/秒 · \(scrub.previewLatencyMS) ms  ·  返回键取消")
                     .font(.system(size: 17, weight: .medium, design: .monospaced))
                     .foregroundStyle(.white).shadow(color: .black, radius: 3)
             }

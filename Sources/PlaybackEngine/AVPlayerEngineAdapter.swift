@@ -23,6 +23,25 @@ public final class AVPlayerEngineAdapter: PlayerEngine {
     private var rateObservation: NSKeyValueObservation?
     private var currentScaling: ScalingMode = .aspectFit
     private var targetRate: Float = 1.0
+    private var seekID: UInt64 = 0
+    private var seekWaiter: CheckedContinuation<Bool, Never>?
+    private var seekTimeout: Task<Void, Never>?
+
+    private func resolveSeek(_ id: UInt64, completed: Bool) {
+        guard id == seekID, let active = seekWaiter else { return }
+        seekWaiter = nil
+        seekTimeout?.cancel()
+        seekTimeout = nil
+        active.resume(returning: completed)
+    }
+
+    private func interruptPendingSeek() {
+        if seekWaiter != nil {
+            resolveSeek(seekID, completed: false)
+            player?.currentItem?.cancelPendingSeeks()
+        }
+        seekID &+= 1
+    }
 
     public init() {}
 
@@ -72,6 +91,7 @@ public final class AVPlayerEngineAdapter: PlayerEngine {
     }
 
     public func seek(to time: TimeInterval, accurate: Bool) {
+        interruptPendingSeek()
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
         let cm = CMTime(seconds: clamped, preferredTimescale: 600)
         if accurate {
@@ -87,11 +107,21 @@ public final class AVPlayerEngineAdapter: PlayerEngine {
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
         let cm = CMTime(seconds: clamped, preferredTimescale: 600)
         let tol: CMTime = accurate ? .zero : CMTime(seconds: 0.25, preferredTimescale: 600)
-        _ = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-            player.seek(to: cm, toleranceBefore: tol, toleranceAfter: tol) { done in
-                cont.resume(returning: done)
+        interruptPendingSeek()
+        let id = seekID
+        let completed = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            seekWaiter = cont
+            seekTimeout = Task { @MainActor [weak self] in
+                do { try await Task.sleep(nanoseconds: accurate ? 2_000_000_000 : 420_000_000) }
+                catch { return }
+                guard let self, self.seekID == id else { return }
+                self.interruptPendingSeek()
+            }
+            player.seek(to: cm, toleranceBefore: tol, toleranceAfter: tol) { [weak self] done in
+                Task { @MainActor [weak self] in self?.resolveSeek(id, completed: done) }
             }
         }
+        guard completed, id == seekID, !Task.isCancelled else { return .nan }
         let actual = currentTime
         return (actual.isFinite && actual >= 0) ? actual : clamped
     }
@@ -142,6 +172,7 @@ public final class AVPlayerEngineAdapter: PlayerEngine {
     }
 
     public func shutdown() {
+        interruptPendingSeek()
         if let observer = timeObserver, let player {
             player.removeTimeObserver(observer)
         }

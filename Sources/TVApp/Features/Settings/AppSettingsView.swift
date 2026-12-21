@@ -133,7 +133,7 @@ public struct AppSettingsView: View {
                 }
             }
 
-            settingCard(title: "快进变速曲线（实时画面同步）", subtitle: "长按左右键实时预览原片，松开从预览画面继续播放") {
+            settingCard(title: "快进变速曲线（实时画面同步）", subtitle: "极速档约两秒达到目标 240×，松开按已显示画面定位") {
                 gridChoices(
                     items: AppSettings.ScrubMode.allCases.map { ($0, $0.displayName) },
                     columns: 3,

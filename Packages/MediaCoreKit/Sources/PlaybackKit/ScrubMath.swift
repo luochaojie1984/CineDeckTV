@@ -16,7 +16,7 @@ public struct ScrubProfile: Sendable, Equatable {
 
     public static let fine = ScrubProfile(initialRate: 4, growth: 2.15, ceiling: 60)
     public static let standard = ScrubProfile(initialRate: 6, growth: 2.25, ceiling: 120)
-    public static let turbo = ScrubProfile(initialRate: 10, growth: 2.40, ceiling: 240)
+    public static let turbo = ScrubProfile(initialRate: 10, growth: 6.0, ceiling: 240)
 }
 
 /// 单拍解算结果：目标时间、当前倍速、是否被单调规则丢弃。
@@ -48,6 +48,23 @@ public struct ScrubMath: Sendable {
         guard elapsed > profile.startDelay else { return 0 }
         let t = elapsed - profile.startDelay
         return min(profile.ceiling, profile.initialRate * pow(profile.growth, t))
+    }
+
+    /// Elapsed since UIKit recognized the hold (the 180 ms gesture delay is already paid).
+    /// Integrate the exponential ramp, then advance at exactly the cap. I/O has no vote
+    /// in the next request; a late decoder takes only the latest one.
+    public func holdSample(anchor: Double, seconds: Double, forward: Bool) -> ScrubTick {
+        let t = seconds.isFinite ? max(0, seconds) : 0
+        let start = min(profile.initialRate, profile.ceiling)
+        let k = log(profile.growth)
+        let ramp = k > 0 && start > 0 ? log(profile.ceiling / start) / k : 0
+        let rising = min(t, ramp)
+        let distance = ramp > 0
+            ? start * expm1(k * rising) / k + profile.ceiling * (t - rising)
+            : start * t
+        let speed = ramp > 0 && t >= ramp ? profile.ceiling : start * exp(k * rising)
+        let value = anchor + (forward ? distance : -distance)
+        return ScrubTick(targetTime: min(duration, max(0, value)), rate: speed, rejected: false)
     }
 
     /// 单拍推进：forward = true 表示快进。
@@ -109,6 +126,45 @@ public struct PreviewPacer: Sendable {
         // A landed keyframe ahead of the clock becomes the new anchor, not a reason to spin.
         let next = displayed + sign * max(lead, min(budget, max(0, lead) + step))
         return min(max(0, next), max(0, duration))
+    }
+}
+
+/// One session spans rapid re-presses until the final landing finishes.
+public struct ScrubSession: Sendable {
+    public private(set) var epoch: UInt64 = 0
+    public private(set) var resume = false
+    public private(set) var rate: Double = 1
+    public private(set) var landing: Double?
+    public private(set) var active = false
+
+    public init() {}
+
+    public mutating func begin(playing: Bool, rate: Double) {
+        if !active {
+            resume = playing
+            self.rate = rate.isFinite && rate > 0 ? rate : 1
+        }
+        epoch &+= 1
+        active = true
+        landing = nil
+    }
+
+    public mutating func release(at position: Double) -> UInt64 {
+        epoch &+= 1
+        landing = position
+        return epoch
+    }
+
+    public mutating func finish(_ ticket: UInt64) -> Bool {
+        guard ticket == epoch, active, landing != nil else { return false }
+        reset()
+        return true
+    }
+
+    public mutating func reset() {
+        epoch &+= 1
+        active = false
+        landing = nil
     }
 }
 

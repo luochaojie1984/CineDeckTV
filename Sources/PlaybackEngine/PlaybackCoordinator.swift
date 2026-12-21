@@ -131,7 +131,8 @@ public final class PlaybackCoordinator: ObservableObject {
     }
 
     /// 异步精准定位并等待主引擎就绪，避免快进松手后清屏黑闪。
-    public func seekAndWait(to time: TimeInterval, accurate: Bool = false, resumePlaying: Bool) async {
+    public func seekAndWait(to time: TimeInterval, accurate: Bool = false, resumePlaying: Bool, restoringRate: Double) async {
+        guard !Task.isCancelled else { return }
         let clamped = duration > 0 ? min(max(0, time), max(0, duration - 0.5)) : max(0, time)
         seekEpoch &+= 1
         let epoch = seekEpoch
@@ -147,7 +148,9 @@ public final class PlaybackCoordinator: ObservableObject {
         case .avplayer:
             _ = await avEngine.seekToKeyframePreview(at: clamped, accurate: accurate)
         }
-        guard epoch == seekEpoch, engine == activeEngine else { return }
+        guard !Task.isCancelled, epoch == seekEpoch, engine == activeEngine else { return }
+        setPlaybackRate(restoringRate)
+        setMuted(false)
         if resumePlaying { current?.play() } else { current?.pause() }
         currentTime = clamped
         isPlaying = resumePlaying
@@ -182,6 +185,11 @@ public final class PlaybackCoordinator: ObservableObject {
     public func setPlaybackRate(_ rate: Double) {
         currentOptions.playbackRate = rate
         currentPlaybackRate = rate
+        applyTemporaryRate(rate)
+    }
+
+    /// A held 3x gesture is not a user preference and must not leak into a fallback load.
+    public func applyTemporaryRate(_ rate: Double) {
         switch activeEngine {
         case .mpv: mpvEngine.setPlaybackRate(rate)
         case .ksplayer: ksEngine.setPlaybackRate(rate)

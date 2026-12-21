@@ -10,7 +10,7 @@ public enum ShuttleStepResult: Equatable, Sendable {
 
 /// 仿 AuraTV 最新版闭环测速同步快进/快退控制器（适配 CineDeckTV Liquid Glass 悬浮胶囊）：
 /// - 60Hz 闭环时钟 + 无死上限动态前瞻窗口 (`max(0.8, speed * 0.45)`)，兼顾低速丝滑与高速 60x~240x 穿透力
-/// - 根据最近 0.65s 真实画面时间戳计算 `actualVisualSpeed`，显示倍速与胶囊进度条始终与画面真实推进锁步
+/// - 根据最近 0.65s 真实画面时间戳计算 `actualVisualSpeed`，长按标出目标速度，进度与松手落点仍取真实画面
 /// - 支持：短按定长连点跳秒 / 多级倍速穿梭 (`2x~128x`) / 长按非线性平滑加速 / Siri Remote 触控板划屏
 @MainActor
 public final class MXScrubController: ObservableObject {
@@ -103,8 +103,8 @@ public final class MXScrubController: ObservableObject {
             let synced = synchronizedDisplaySpeed(requested: requestedSpeed)
             return (gear >= 0 ? "▶▶ " : "◀◀ ") + (synced == 0 ? "…" : "\(synced)×")
         case .hold(let dir):
-            let synced = synchronizedDisplaySpeed(requested: requestedSpeed)
-            return (dir == .forward ? "▶▶ " : "◀◀ ") + (synced == 0 ? "…" : "\(synced)×")
+            let sign = dir == .forward ? "▶▶ " : "◀◀ "
+            return sign + "目标 \(Int(requestedSpeed.rounded()))×"
         case .touchpad:
             return synchronizedDeltaSeconds >= 0 ? ">>>" : "<<<"
         }
@@ -129,7 +129,7 @@ public final class MXScrubController: ObservableObject {
         currentTime: TimeInterval,
         duration: TimeInterval,
         onPreviewFrame: @escaping PreviewSeekHandler,
-        onCommit: @escaping @MainActor (TimeInterval) async -> Void
+        onCommit: @escaping @MainActor (TimeInterval) -> Void
     ) {
         barHideTask?.cancel()
         shortCommitTask?.cancel()
@@ -237,6 +237,9 @@ public final class MXScrubController: ObservableObject {
         }
 
         if hasRenderedFrameInSession { targetTime = displayedFrameTime }
+        speedSamples.removeAll(keepingCapacity: true)
+        actualVisualSpeed = 0
+        previewFPS = 0
         activeMode = .hold(direction)
         isShowingBar = true
         currentDirectionSign = direction == .forward ? 1.0 : -1.0
@@ -245,30 +248,34 @@ public final class MXScrubController: ObservableObject {
         pendingPreviewTarget = targetTime
 
         let math = ScrubMath(profile: profile, duration: max(duration, 1))
-        let tickDelay = tickIntervalNs
-
+        let origin = targetTime
+        let started = pressStartWallTime
+        let tickDelay = max(tickIntervalNs, 16_666_667)
         tickTask?.cancel()
-        tickTask = Task { [weak self] in
-            guard let self else { return }
-            var lastWall = CACurrentMediaTime()
-            try? await Task.sleep(nanoseconds: tickDelay)
-            while !Task.isCancelled && self.isScrubbing {
-                let now = CACurrentMediaTime()
-                let dt = min(0.05, max(0.004, now - lastWall))
-                lastWall = now
-                let elapsed = max(0, now - self.pressStartWallTime)
-                let rawRate = math.rate(after: elapsed)
-                let speed = rawRate > 0 ? rawRate : profile.initialRate
-                self.advanceClock(speed: speed, dt: dt, dirSign: self.currentDirectionSign)
-                try? await Task.sleep(nanoseconds: tickDelay)
+        tickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: tickDelay) } catch { return }
+                guard let self, !Task.isCancelled, self.isScrubbing,
+                      self.activeMode == .hold(direction) else { return }
+                let sample = math.holdSample(anchor: origin, seconds: CACurrentMediaTime() - started,
+                                             forward: direction == .forward)
+                if sample.rate != self.requestedSpeed { self.requestedSpeed = sample.rate }
+                if sample.targetTime != self.targetTime {
+                    self.targetTime = sample.targetTime
+                    self.pendingPreviewTarget = sample.targetTime
+                } else if abs(self.displayedFrameTime - sample.targetTime) > 0.5,
+                          CACurrentMediaTime() - self.lastAttempt > 0.35 {
+                    // Retry an endpoint after a transient read error, never in a tight loop.
+                    self.pendingPreviewTarget = sample.targetTime
+                }
             }
         }
 
         startDecodeLoopIfNeeded(onPreviewFrame: onPreviewFrame)
     }
 
-    public func commitHold(onCommit: @escaping @MainActor (TimeInterval) async -> Void) {
-        guard isScrubbing else { return }
+    public func commitHold(onCommit: @escaping @MainActor (TimeInterval) -> Void) {
+        guard isScrubbing, case .hold = activeMode else { return }
         commit(keepBarBriefly: false, onCommit: onCommit)
     }
 
@@ -307,8 +314,8 @@ public final class MXScrubController: ObservableObject {
         pendingPreviewTarget = next
     }
 
-    public func commitTouchpadPan(onCommit: @escaping @MainActor (TimeInterval) async -> Void) {
-        guard isScrubbing else { return }
+    public func commitTouchpadPan(onCommit: @escaping @MainActor (TimeInterval) -> Void) {
+        guard isScrubbing, activeMode == .touchpad else { return }
         commit(keepBarBriefly: false, onCommit: onCommit)
     }
 
@@ -316,7 +323,7 @@ public final class MXScrubController: ObservableObject {
 
     public func commit(
         keepBarBriefly: Bool = false,
-        onCommit: @escaping @MainActor (TimeInterval) async -> Void
+        onCommit: @escaping @MainActor (TimeInterval) -> Void
     ) {
         guard isScrubbing else { return }
         let finalTarget = activeMode == .touchpad ? targetTime : synchronizedDisplayTime
@@ -328,19 +335,16 @@ public final class MXScrubController: ObservableObject {
         }
         sessionEpoch &+= 1
         let epoch = sessionEpoch
-
-        Task { @MainActor [weak self] in
-            guard self?.sessionEpoch == epoch else { return }
-            await onCommit(finalTarget)
-            guard let self, self.sessionEpoch == epoch, !self.isScrubbing else { return }
-            if keepBarBriefly {
-                self.barHideTask?.cancel()
-                self.barHideTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 900_000_000)
-                    guard let self, !Task.isCancelled, !self.isScrubbing else { return }
-                    self.isShowingBar = false
-                    self.activeMode = .idle
-                }
+        // Register the landing synchronously. An immediate re-press must inherit
+        // the original play/pause intent, not the paused preview engine.
+        onCommit(finalTarget)
+        if keepBarBriefly {
+            barHideTask?.cancel()
+            barHideTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard let self, !Task.isCancelled, self.sessionEpoch == epoch, !self.isScrubbing else { return }
+                self.isShowingBar = false
+                self.activeMode = .idle
             }
         }
     }

@@ -39,6 +39,7 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
     @MainActor final class KeyCaptureViewController: UIViewController {
         weak var coordinator: Coordinator?
         private var enabled = false
+        private var inputEpoch: UInt64 = 0
         private var longPressWorkItem: DispatchWorkItem?
         private var pressedDirection: Bool?
         private var didTriggerLongPress = false
@@ -65,11 +66,20 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
         }
 
         func detach() {
+            let interrupted = didTriggerLongPress || isTouchpadScrubbing
             enabled = false
             resetPress()
             isTouchpadScrubbing = false
             for gesture in gestures { gesture.view?.removeGestureRecognizer(gesture) }
             gestures.removeAll()
+            if interrupted {
+                let epoch = inputEpoch
+                let owner = coordinator
+                Task { @MainActor [weak self] in
+                    guard self == nil || self?.inputEpoch == epoch else { return }
+                    owner?.parent.onInteractionCancelled()
+                }
+            }
         }
 
         func sync() {
@@ -130,6 +140,7 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
                 if !isTouchpadScrubbing {
                     // 48pt 横向死区 + 水平主方向判定，杜绝拇指轻放误触暂停
                     if abs(translation.x) >= panActivationDeadzone && abs(translation.x) > abs(translation.y) * 1.4 {
+                        inputEpoch &+= 1
                         isTouchpadScrubbing = true
                         lastPanX = translation.x
                         coordinator?.parent.onTouchpadPanBegan()
@@ -157,11 +168,13 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
         private func beginPress(forward: Bool) {
             guard !isTouchpadScrubbing, pressedDirection != forward else { return }
             if pressedDirection != nil { endPress(cancelled: true) }
+            inputEpoch &+= 1
+            let epoch = inputEpoch
             pressedDirection = forward
             didTriggerLongPress = false
             longPressWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self, self.enabled, self.pressedDirection == forward else { return }
+                guard let self, self.enabled, self.inputEpoch == epoch, self.pressedDirection == forward else { return }
                 self.didTriggerLongPress = true
                 self.coordinator?.parent.onLongPressBegan(forward)
             }
@@ -170,19 +183,19 @@ struct RemoteKeyCaptureView: UIViewControllerRepresentable {
         }
 
         private func endPress(cancelled: Bool = false) {
-            longPressWorkItem?.cancel()
-            longPressWorkItem = nil
             guard let forward = pressedDirection else { return }
-            if didTriggerLongPress {
+            let held = didTriggerLongPress
+            resetPress()
+            if held {
                 if cancelled { coordinator?.parent.onInteractionCancelled() }
                 else { coordinator?.parent.onLongPressEnded() }
             } else if !cancelled {
                 coordinator?.parent.onShortPress(forward)
             }
-            resetPress()
         }
 
         private func resetPress() {
+            inputEpoch &+= 1
             longPressWorkItem?.cancel()
             longPressWorkItem = nil
             pressedDirection = nil
